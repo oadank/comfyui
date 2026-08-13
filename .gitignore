@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+venv/
+
+# 运行时数据
+logs/
+output/
+runs/
+*.cache.json
+object_info_cache.json
+
+# 备份
+*.bak-*
+
+# 本地配置（含密钥时绝不提交；请用环境变量注入）
+.env
