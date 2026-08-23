@@ -15,3 +15,10 @@ object_info_cache.json
 
 # 本地配置（含密钥时绝不提交；请用环境变量注入）
 .env
+
+# 临时调试脚本/对比产物（不提交）
+_*.py
+_*.txt
+reverse-compare-*.txt
+.workbuddy/
+PROJECT_CONTEXT.md

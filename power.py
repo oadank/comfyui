@@ -11,8 +11,10 @@ MIOT_VENV_SP = r'C:\D\opt\miot-mcp\venv\Lib\site-packages'
 if MIOT_VENV_SP not in sys.path:
     sys.path.insert(0, MIOT_VENV_SP)
 
-XDN_POWER_DID = '1088816433'   # 城市之光·「电脑」开机卡（lemesh.switch.sw0a04）
-XDN_PLUG_DID = '1093454711'    # 电脑插座（zimi.plug.zncz01）
+# 设备 DID（环境变量注入，勿硬编码；nssm AppEnvironmentExtra 提供 XDN_POWER_DID/XDN_PLUG_DID）
+import os as _os
+XDN_POWER_DID = _os.environ.get('XDN_POWER_DID', '')   # 城市之光·「电脑」开机卡（lemesh.switch.sw0a04）
+XDN_PLUG_DID = _os.environ.get('XDN_PLUG_DID', '')     # 电脑插座（zimi.plug.zncz01）
 
 # adapter 内部用 `from config.mijia_config import ...`，而本服务已 import config（comfyui 的 config.py）
 # 同名冲突：加载 adapter 前，临时把 sys.modules['config'] 移除，让 Python 按 sys.path 重新解析到 miot 的 config 包

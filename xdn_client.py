@@ -20,7 +20,8 @@ class XDNConnection:
 
     def __init__(self):
         self._client = None
-        self._lock = threading.Lock()
+        # ⚠️ RLock（可重入）：exec() 持锁期间会调 connect()/重连，普通 Lock 会自锁死
+        self._lock = threading.RLock()
         self.status = 'disconnected'  # disconnected/connecting/connected
         self.last_error = ''
 
@@ -64,6 +65,27 @@ class XDNConnection:
         with self._lock:
             self.close_locked()
 
+    def _exec_once(self, cmd, timeout, result):
+        """在已连接的长连接上执行一次命令，结果写入 result。
+        ⚠️ 看门狗：exec_command 在 TCP 半开（主机断电无 RST）时可能无界等待
+        （channel event wait 不受 socket/channel timeout 约束），用独立线程 +
+        join 硬超时；超时即断开连接（worker 线程随 transport 关闭退出）。
+        返回 True=完成（result 含 out/err 或 exc），False=超时（连接已断开）。"""
+        def _run():
+            try:
+                _, out, err = self._client.exec_command(cmd, timeout=timeout)
+                result['out'] = out.read().decode('utf-8', errors='replace')
+                result['err'] = err.read().decode('utf-8', errors='replace')
+            except Exception as e:
+                result['exc'] = e
+        t = threading.Thread(target=_run, daemon=True)
+        t.start()
+        t.join(timeout + 2)
+        if t.is_alive():
+            self.close_locked()
+            return False
+        return True
+
     def exec(self, cmd, timeout=30):
         """在长连接上执行命令；连接失效时自动重连一次"""
         with self._lock:
@@ -71,16 +93,21 @@ class XDNConnection:
                 self.connect()
             if not self._client:
                 raise ConnectionError('SSH 未连接')
-            try:
-                _, out, err = self._client.exec_command(cmd, timeout=timeout)
-                return out.read().decode('utf-8', errors='replace'), err.read().decode('utf-8', errors='replace')
-            except Exception:
-                # 连接已失效：清理 + 重连一次再试
-                self.close_locked()
-                if self.connect():
-                    _, out, err = self._client.exec_command(cmd, timeout=timeout)
-                    return out.read().decode('utf-8', errors='replace'), err.read().decode('utf-8', errors='replace')
-                raise
+            result = {}
+            if not self._exec_once(cmd, timeout, result):
+                raise ConnectionError(f'SSH 执行超时（{timeout}s）: {cmd[:40]}')
+            if 'exc' not in result:
+                return result['out'], result['err']
+            # 连接已失效：清理 + 重连一次再试（RLock 可重入，不会自锁）
+            self.close_locked()
+            if not self.connect():
+                raise result['exc']
+            result = {}
+            if not self._exec_once(cmd, timeout, result):
+                raise ConnectionError(f'SSH 重连后执行超时（{timeout}s）: {cmd[:40]}')
+            if 'exc' in result:
+                raise result['exc']
+            return result['out'], result['err']
 
     def is_connected(self):
         return self.status == 'connected'
@@ -179,6 +206,19 @@ class XDNStatus:
                 pass
         self._hardware_done = True
         print(f"[hw] 硬件信息: cpu={self.state['cpu']} mem={self.state['memory']}G os={self.state['os']}", flush=True)
+
+    def refresh_boottime(self):
+        """重新采集 XDN 系统开机时长（uptime 秒）[2026-08-15 修：XDN 重启后旧 boottime 不刷新导致开机时间显示错误]"""
+        try:
+            out, _ = self.ssh.exec(
+                'powershell -NoProfile -Command "$t=(Get-Date)-((Get-CimInstance Win32_OperatingSystem).LastBootUpTime).ToLocalTime(); $t.TotalSeconds"',
+                timeout=10)
+            val = out.strip().split('\n')[0].strip()
+            if val:
+                with self._lock:
+                    self.state['boottime'] = val
+        except Exception:
+            pass
 
     def get_state(self):
         with self._lock:
@@ -359,10 +399,13 @@ class ComfyUIGenerator:
             if pid in h:
                 st = h[pid].get('status', {}).get('status_str')
                 if st == 'success':
+                    # [2026-08-20] 视频输出在 history 的 'gifs' 键下（VHS_VideoCombine），
+                    # 图片在 'images'；统一扫描多键取第一个产物
                     for nid, o in h[pid].get('outputs', {}).items():
-                        for item in o.get(kind, []):
-                            if isinstance(item, dict) and 'filename' in item:
-                                return item
+                        for k in ('images', 'gifs', 'video'):
+                            for item in o.get(k, []):
+                                if isinstance(item, dict) and 'filename' in item:
+                                    return item
                     return None
                 elif st == 'error':
                     for m in h[pid].get('status', {}).get('messages', []):

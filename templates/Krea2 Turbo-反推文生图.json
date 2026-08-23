@@ -1,0 +1,1302 @@
+{
+ "id": "03e42ca4-7b05-4d62-83aa-ec594577ed15",
+ "revision": 0,
+ "last_node_id": 568,
+ "last_link_id": 910,
+ "nodes": [
+  {
+   "id": 501,
+   "type": "LoraLoaderModelOnly",
+   "pos": [
+    2353.32663489132,
+    409.2636475682386
+   ],
+   "size": [
+    502.17994767339326,
+    82
+   ],
+   "flags": {},
+   "order": 4,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "模型",
+     "localized_name": "模型",
+     "name": "model",
+     "type": "MODEL",
+     "link": 678
+    },
+    {
+     "label": "LoRA名称",
+     "localized_name": "LoRA名称",
+     "name": "lora_name",
+     "type": "COMBO",
+     "widget": {
+      "name": "lora_name"
+     },
+     "link": null
+    },
+    {
+     "label": "模型强度",
+     "localized_name": "模型强度",
+     "name": "strength_model",
+     "type": "FLOAT",
+     "widget": {
+      "name": "strength_model"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "label": "模型",
+     "localized_name": "模型",
+     "name": "MODEL",
+     "type": "MODEL",
+     "links": [
+      677
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.31.1",
+    "Node name for S&R": "LoraLoaderModelOnly"
+   },
+   "widgets_values": [
+    "Krea2\\krea2-Cc-天魔-身材.safetensors",
+    0.7
+   ]
+  },
+  {
+   "id": 500,
+   "type": "LoraLoaderModelOnly",
+   "pos": [
+    2348.7436837806986,
+    527.2069850187553
+   ],
+   "size": [
+    503.98416572401686,
+    82
+   ],
+   "flags": {},
+   "order": 8,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "模型",
+     "localized_name": "模型",
+     "name": "model",
+     "type": "MODEL",
+     "link": 677
+    },
+    {
+     "label": "LoRA名称",
+     "localized_name": "LoRA名称",
+     "name": "lora_name",
+     "type": "COMBO",
+     "widget": {
+      "name": "lora_name"
+     },
+     "link": null
+    },
+    {
+     "label": "模型强度",
+     "localized_name": "模型强度",
+     "name": "strength_model",
+     "type": "FLOAT",
+     "widget": {
+      "name": "strength_model"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "label": "模型",
+     "localized_name": "模型",
+     "name": "MODEL",
+     "type": "MODEL",
+     "links": [
+      676
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.31.1",
+    "Node name for S&R": "LoraLoaderModelOnly"
+   },
+   "widgets_values": [
+    "Krea2\\krea2-Cc风情万种-风格.safetensors",
+    0.4
+   ]
+  },
+  {
+   "id": 499,
+   "type": "LoraLoaderModelOnly",
+   "pos": [
+    2348.4494337546607,
+    645.881246878938
+   ],
+   "size": [
+    505.634459237128,
+    82
+   ],
+   "flags": {},
+   "order": 11,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "模型",
+     "localized_name": "模型",
+     "name": "model",
+     "type": "MODEL",
+     "link": 676
+    },
+    {
+     "label": "LoRA名称",
+     "localized_name": "LoRA名称",
+     "name": "lora_name",
+     "type": "COMBO",
+     "widget": {
+      "name": "lora_name"
+     },
+     "link": null
+    },
+    {
+     "label": "模型强度",
+     "localized_name": "模型强度",
+     "name": "strength_model",
+     "type": "FLOAT",
+     "widget": {
+      "name": "strength_model"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "label": "模型",
+     "localized_name": "模型",
+     "name": "MODEL",
+     "type": "MODEL",
+     "links": [
+      679
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.31.1",
+    "Node name for S&R": "LoraLoaderModelOnly"
+   },
+   "widgets_values": [
+    "Krea2\\Afterlight_v1.safetensors",
+    0.4
+   ]
+  },
+  {
+   "id": 483,
+   "type": "UNETLoader",
+   "pos": [
+    2357.99662636923,
+    139.6751121609842
+   ],
+   "size": [
+    494.56867587916486,
+    82
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "UNET名称",
+     "localized_name": "UNET名称",
+     "name": "unet_name",
+     "type": "COMBO",
+     "widget": {
+      "name": "unet_name"
+     },
+     "link": null
+    },
+    {
+     "label": "剪枝类型",
+     "localized_name": "剪枝类型",
+     "name": "weight_dtype",
+     "type": "COMBO",
+     "widget": {
+      "name": "weight_dtype"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "label": "模型",
+     "localized_name": "模型",
+     "name": "MODEL",
+     "type": "MODEL",
+     "links": [
+      678
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.25.0",
+    "Node name for S&R": "UNETLoader",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.8",
+     "input_ue_unconnectable": {}
+    },
+    "models": [
+     {
+      "name": "krea2_turbo_fp8_scaled.safetensors",
+      "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors",
+      "directory": "diffusion_models"
+     }
+    ]
+   },
+   "widgets_values": [
+    "Krea2\\museByStableYogi_v25EXTENDEDTURBO.safetensors",
+    "default"
+   ]
+  },
+  {
+   "id": 494,
+   "type": "LoadImage",
+   "pos": [
+    1097.278935555344,
+    144.0994398722181
+   ],
+   "size": [
+    468.8365176976856,
+    527.4660968905025
+   ],
+   "flags": {},
+   "order": 1,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "图像",
+     "localized_name": "图像",
+     "name": "image",
+     "type": "COMBO",
+     "widget": {
+      "name": "image"
+     },
+     "link": null
+    },
+    {
+     "label": "上传",
+     "localized_name": "上传",
+     "name": "upload",
+     "type": "IMAGEUPLOAD",
+     "widget": {
+      "name": "upload"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "label": "图像",
+     "localized_name": "图像",
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      669,
+      670
+     ]
+    },
+    {
+     "label": "遮罩",
+     "localized_name": "遮罩",
+     "name": "MASK",
+     "type": "MASK",
+     "links": null
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.3.75",
+    "Node name for S&R": "LoadImage",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "input_ue_unconnectable": {},
+     "version": "7.5.1"
+    }
+   },
+   "widgets_values": [
+    "260ae7d5fe6b4f3a5592441a14e69482.jpg",
+    "image"
+   ]
+  },
+  {
+   "id": 495,
+   "type": "ImageScaleToTotalPixels",
+   "pos": [
+    1576.8780141379248,
+    492.2747009665551
+   ],
+   "size": [
+    315.39052136026265,
+    106
+   ],
+   "flags": {},
+   "order": 5,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "图像",
+     "localized_name": "图像",
+     "name": "image",
+     "type": "IMAGE",
+     "link": 669
+    },
+    {
+     "label": "缩放方法",
+     "localized_name": "缩放方法",
+     "name": "upscale_method",
+     "type": "COMBO",
+     "widget": {
+      "name": "upscale_method"
+     },
+     "link": null
+    },
+    {
+     "label": "像素数量",
+     "localized_name": "像素数量",
+     "name": "megapixels",
+     "type": "FLOAT",
+     "widget": {
+      "name": "megapixels"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "分辨率步数",
+     "name": "resolution_steps",
+     "type": "INT",
+     "widget": {
+      "name": "resolution_steps"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "label": "图像",
+     "localized_name": "图像",
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      673
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.3.75",
+    "Node name for S&R": "ImageScaleToTotalPixels",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "input_ue_unconnectable": {},
+     "version": "7.5.1"
+    }
+   },
+   "widgets_values": [
+    "nearest-exact",
+    1.5,
+    1
+   ]
+  },
+  {
+   "id": 498,
+   "type": "VAEEncode",
+   "pos": [
+    1582.6791359219344,
+    634.7509991131594
+   ],
+   "size": [
+    305.93223999493046,
+    46
+   ],
+   "flags": {},
+   "order": 9,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "图像",
+     "localized_name": "图像",
+     "name": "pixels",
+     "type": "IMAGE",
+     "link": 673
+    },
+    {
+     "label": "VAE",
+     "localized_name": "VAE",
+     "name": "vae",
+     "type": "VAE",
+     "link": 674
+    }
+   ],
+   "outputs": [
+    {
+     "label": "Latent",
+     "localized_name": "Latent",
+     "name": "LATENT",
+     "type": "LATENT",
+     "links": [
+      675
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.3.75",
+    "Node name for S&R": "VAEEncode",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "input_ue_unconnectable": {},
+     "version": "7.5.1"
+    }
+   },
+   "widgets_values": []
+  },
+  {
+   "id": 485,
+   "type": "CLIPLoader",
+   "pos": [
+    2357.16179075654,
+    266.28482643802846
+   ],
+   "size": [
+    272.3889917515571,
+    106
+   ],
+   "flags": {},
+   "order": 2,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "CLIP名称",
+     "localized_name": "CLIP名称",
+     "name": "clip_name",
+     "type": "COMBO",
+     "widget": {
+      "name": "clip_name"
+     },
+     "link": null
+    },
+    {
+     "label": "类型",
+     "localized_name": "类型",
+     "name": "type",
+     "type": "COMBO",
+     "widget": {
+      "name": "type"
+     },
+     "link": null
+    },
+    {
+     "localized_name": "设备",
+     "name": "device",
+     "shape": 7,
+     "type": "COMBO",
+     "widget": {
+      "name": "device"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "label": "CLIP",
+     "localized_name": "CLIP",
+     "name": "CLIP",
+     "type": "CLIP",
+     "links": [
+      643,
+      680
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.25.0",
+    "Node name for S&R": "CLIPLoader",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.8",
+     "input_ue_unconnectable": {}
+    },
+    "models": [
+     {
+      "name": "qwen3vl_4b_fp8_scaled.safetensors",
+      "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+      "directory": "text_encoders"
+     }
+    ]
+   },
+   "widgets_values": [
+    "qwen3vl_4b_fp8_scaled.safetensors",
+    "krea2",
+    "default"
+   ]
+  },
+  {
+   "id": 484,
+   "type": "CLIPTextEncode",
+   "pos": [
+    2721.8228521014194,
+    289.78571196575297
+   ],
+   "size": [
+    340,
+    86
+   ],
+   "flags": {
+    "collapsed": true
+   },
+   "order": 7,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "CLIP",
+     "localized_name": "CLIP",
+     "name": "clip",
+     "type": "CLIP",
+     "link": 643
+    },
+    {
+     "label": "文本",
+     "localized_name": "文本",
+     "name": "text",
+     "type": "STRING",
+     "widget": {
+      "name": "text"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "label": "条件",
+     "localized_name": "条件",
+     "name": "CONDITIONING",
+     "type": "CONDITIONING",
+     "links": [
+      659
+     ]
+    }
+   ],
+   "title": "负面条件",
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.25.0",
+    "Node name for S&R": "CLIPTextEncode",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "input_ue_unconnectable": {},
+     "version": "7.5.1"
+    }
+   },
+   "widgets_values": [
+    "马赛克, mosaic, censored, 模糊，低分辨率，低质量图像，扭曲的肢体，诡异的外观，丑陋，噪点，网格感，JPEG压缩条纹，异常的肢体，水印，乱码，意义不明的字符"
+   ]
+  },
+  {
+   "id": 486,
+   "type": "VAELoader",
+   "pos": [
+    2638.7727450313,
+    272.5338111126397
+   ],
+   "size": [
+    212.26926491199765,
+    99.73701685160182
+   ],
+   "flags": {
+    "collapsed": false
+   },
+   "order": 3,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "vae名称",
+     "localized_name": "vae名称",
+     "name": "vae_name",
+     "type": "COMBO",
+     "widget": {
+      "name": "vae_name"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "VAE",
+     "name": "VAE",
+     "type": "VAE",
+     "links": [
+      644,
+      674
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.25.0",
+    "Node name for S&R": "VAELoader",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.8",
+     "input_ue_unconnectable": {}
+    },
+    "models": [
+     {
+      "name": "qwen_image_vae.safetensors",
+      "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors",
+      "directory": "vae"
+     }
+    ]
+   },
+   "widgets_values": [
+    "qwen_image_vae.safetensors"
+   ]
+  },
+  {
+   "id": 490,
+   "type": "KSampler",
+   "pos": [
+    2867.146183086741,
+    262.6525907849736
+   ],
+   "size": [
+    324.6213277190009,
+    460.8083954510769
+   ],
+   "flags": {},
+   "order": 14,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "模型",
+     "localized_name": "模型",
+     "name": "model",
+     "type": "MODEL",
+     "link": 679
+    },
+    {
+     "label": "正面条件",
+     "localized_name": "正面条件",
+     "name": "positive",
+     "type": "CONDITIONING",
+     "link": 658
+    },
+    {
+     "label": "负面条件",
+     "localized_name": "负面条件",
+     "name": "negative",
+     "type": "CONDITIONING",
+     "link": 659
+    },
+    {
+     "label": "Latent",
+     "localized_name": "Latent",
+     "name": "latent_image",
+     "type": "LATENT",
+     "link": 675
+    },
+    {
+     "label": "随机种",
+     "localized_name": "随机种",
+     "name": "seed",
+     "type": "INT",
+     "widget": {
+      "name": "seed"
+     },
+     "link": null
+    },
+    {
+     "label": "步数",
+     "localized_name": "步数",
+     "name": "steps",
+     "type": "INT",
+     "widget": {
+      "name": "steps"
+     },
+     "link": null
+    },
+    {
+     "label": "CFG",
+     "localized_name": "CFG",
+     "name": "cfg",
+     "type": "FLOAT",
+     "widget": {
+      "name": "cfg"
+     },
+     "link": null
+    },
+    {
+     "label": "采样器",
+     "localized_name": "采样器",
+     "name": "sampler_name",
+     "type": "COMBO",
+     "widget": {
+      "name": "sampler_name"
+     },
+     "link": null
+    },
+    {
+     "label": "调度器",
+     "localized_name": "调度器",
+     "name": "scheduler",
+     "type": "COMBO",
+     "widget": {
+      "name": "scheduler"
+     },
+     "link": null
+    },
+    {
+     "label": "降噪",
+     "localized_name": "降噪",
+     "name": "denoise",
+     "type": "FLOAT",
+     "widget": {
+      "name": "denoise"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "label": "Latent",
+     "localized_name": "Latent",
+     "name": "LATENT",
+     "type": "LATENT",
+     "links": [
+      660
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.3.75",
+    "Node name for S&R": "KSampler",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.5.1",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "widgets_values": [
+    64571166576606,
+    "randomize",
+    10,
+    1,
+    "euler",
+    "simple",
+    1
+   ]
+  },
+  {
+   "id": 416,
+   "type": "CLIPTextEncode",
+   "pos": [
+    2125.6795424320444,
+    139.1883976335076
+   ],
+   "size": [
+    210,
+    88
+   ],
+   "flags": {
+    "collapsed": false
+   },
+   "order": 13,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "CLIP",
+     "localized_name": "CLIP",
+     "name": "clip",
+     "type": "CLIP",
+     "link": 680
+    },
+    {
+     "label": "文本",
+     "localized_name": "文本",
+     "name": "text",
+     "type": "STRING",
+     "widget": {
+      "name": "text"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "label": "条件",
+     "localized_name": "条件",
+     "name": "CONDITIONING",
+     "type": "CONDITIONING",
+     "links": [
+      658
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.3.75",
+    "Node name for S&R": "CLIPTextEncode",
+    "ue_properties": {
+     "widget_ue_connectable": {
+      "text": true
+     },
+     "version": "7.5.1",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "widgets_values": [
+    ""
+   ]
+  },
+  {
+   "id": 487,
+   "type": "VAEDecode",
+   "pos": [
+    2871.428533460594,
+    139.1745902423753
+   ],
+   "size": [
+    330.2749612757093,
+    68.45131178806514
+   ],
+   "flags": {
+    "collapsed": false
+   },
+   "order": 15,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "Latent",
+     "localized_name": "Latent",
+     "name": "samples",
+     "type": "LATENT",
+     "link": 660
+    },
+    {
+     "label": "VAE",
+     "localized_name": "VAE",
+     "name": "vae",
+     "type": "VAE",
+     "link": 644
+    }
+   ],
+   "outputs": [
+    {
+     "label": "图像",
+     "localized_name": "图像",
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      909
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.3.75",
+    "Node name for S&R": "VAEDecode",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.5.1",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "widgets_values": []
+  },
+  {
+   "id": 566,
+   "type": "easy clearCacheAll",
+   "pos": [
+    4350.448307886266,
+    -28.27567974416764
+   ],
+   "size": [
+    141.7896484375,
+    26
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "输入任何",
+     "localized_name": "输入任何",
+     "name": "anything",
+     "type": "*",
+     "link": 912
+    }
+   ],
+   "outputs": [
+    {
+     "label": "输出",
+     "localized_name": "输出",
+     "name": "output",
+     "type": "*",
+     "links": []
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfyui-easy-use",
+    "ver": "23d9c365bda79f4d45d6d6de4746b3fcd993d943",
+    "Node name for S&R": "easy clearCacheAll",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "input_ue_unconnectable": {},
+     "version": "7.5.2"
+    }
+   },
+   "widgets_values": []
+  },
+  {
+   "id": 567,
+   "type": "easy cleanGpuUsed",
+   "pos": [
+    4545.5621780076,
+    -28.244960871463494
+   ],
+   "size": [
+    161.3404296875,
+    26
+   ],
+   "flags": {},
+   "order": 1,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "输入任何",
+     "localized_name": "输入任何",
+     "name": "anything",
+     "type": "*",
+     "link": 911
+    }
+   ],
+   "outputs": [
+    {
+     "label": "输出",
+     "localized_name": "输出",
+     "name": "output",
+     "type": "*",
+     "links": []
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfyui-easy-use",
+    "ver": "23d9c365bda79f4d45d6d6de4746b3fcd993d943",
+    "Node name for S&R": "easy cleanGpuUsed",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "input_ue_unconnectable": {},
+     "version": "7.5.2"
+    }
+   },
+   "widgets_values": []
+  },
+  {
+   "id": 415,
+   "type": "PreviewImage",
+   "pos": [
+    3213.3492635949224,
+    138.42800823731045
+   ],
+   "size": [
+    484.96250893450497,
+    577.8454467382289
+   ],
+   "flags": {},
+   "order": 17,
+   "mode": 0,
+   "inputs": [
+    {
+     "label": "图像组",
+     "localized_name": "图像组",
+     "name": "images",
+     "type": "IMAGE",
+     "link": 913
+    }
+   ],
+   "outputs": [
+    {
+     "localized_name": "images",
+     "name": "images",
+     "type": "IMAGE",
+     "links": []
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.27.0",
+    "Node name for S&R": "PreviewImage",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "input_ue_unconnectable": {},
+     "version": "7.8"
+    }
+   },
+   "widgets_values": []
+  }
+ ],
+ "links": [
+  [
+   911,
+   566,
+   0,
+   567,
+   0,
+   "*"
+  ],
+  [
+   912,
+   487,
+   0,
+   566,
+   0,
+   "IMAGE"
+  ],
+  [
+   913,
+   567,
+   0,
+   415,
+   0,
+   "IMAGE"
+  ],
+  [
+   643,
+   485,
+   0,
+   484,
+   0,
+   "CLIP"
+  ],
+  [
+   644,
+   486,
+   0,
+   487,
+   1,
+   "VAE"
+  ],
+  [
+   658,
+   416,
+   0,
+   490,
+   1,
+   "CONDITIONING"
+  ],
+  [
+   659,
+   484,
+   0,
+   490,
+   2,
+   "CONDITIONING"
+  ],
+  [
+   660,
+   490,
+   0,
+   487,
+   0,
+   "LATENT"
+  ],
+  [
+   669,
+   494,
+   0,
+   495,
+   0,
+   "IMAGE"
+  ],
+  [
+   673,
+   495,
+   0,
+   498,
+   0,
+   "IMAGE"
+  ],
+  [
+   674,
+   486,
+   0,
+   498,
+   1,
+   "VAE"
+  ],
+  [
+   675,
+   498,
+   0,
+   490,
+   3,
+   "LATENT"
+  ],
+  [
+   676,
+   500,
+   0,
+   499,
+   0,
+   "MODEL"
+  ],
+  [
+   677,
+   501,
+   0,
+   500,
+   0,
+   "MODEL"
+  ],
+  [
+   678,
+   483,
+   0,
+   501,
+   0,
+   "MODEL"
+  ],
+  [
+   679,
+   499,
+   0,
+   490,
+   0,
+   "MODEL"
+  ],
+  [
+   680,
+   485,
+   0,
+   416,
+   0,
+   "CLIP"
+  ]
+ ],
+ "groups": [],
+ "definitions": {},
+ "config": {},
+ "extra": {
+  "frontendVersion": "1.48.7",
+  "VHS_latentpreview": false,
+  "VHS_latentpreviewrate": 0,
+  "VHS_MetadataImage": true,
+  "VHS_KeepIntermediate": true,
+  "ue_links": [],
+  "links_added_by_ue": [],
+  "qgn_navigation_groups": [
+   {
+    "id": "qgn_1767333881501_q5zxounsl",
+    "groupName": "🌟底模加载区",
+    "shortcutKey": "1",
+    "zoomScale": 135,
+    "order": 0
+   },
+   {
+    "id": "qgn_1767333884329_1ver8j1r0",
+    "groupName": "🌟Lora加载区",
+    "shortcutKey": "2",
+    "zoomScale": 100,
+    "order": 1
+   },
+   {
+    "id": "qgn_1767333885645_dd38ejq78",
+    "groupName": "🌟分辨率/批次大小设置/提示词编写区",
+    "shortcutKey": "3",
+    "zoomScale": 100,
+    "order": 2
+   },
+   {
+    "id": "qgn_1767333896551_0ekmkbyd3",
+    "groupName": "📌组管理区",
+    "shortcutKey": "4",
+    "zoomScale": 100,
+    "order": 3
+   },
+   {
+    "id": "qgn_1767333900355_ob9j6r9t6",
+    "groupName": "【↔️图像对比】总开关",
+    "shortcutKey": "5",
+    "zoomScale": 120,
+    "order": 4
+   },
+   {
+    "id": "qgn_1767333906878_kwc65r005",
+    "groupName": "⚙️文生图参数控制区",
+    "shortcutKey": "6",
+    "zoomScale": 180,
+    "order": 5
+   },
+   {
+    "id": "qgn_1767333918583_ibe8ehjgr",
+    "groupName": "【📦文生图可选】D站画廊",
+    "shortcutKey": "7",
+    "zoomScale": 100,
+    "order": 6
+   },
+   {
+    "id": "qgn_1767333935768_fmce38617",
+    "groupName": "【📦文生图可选】底图控制网SDXL",
+    "shortcutKey": "8",
+    "zoomScale": 100,
+    "order": 7
+   },
+   {
+    "id": "qgn_1767333939135_kq788oyz2",
+    "groupName": "【📦文生图可选】底图控制网Z-Image",
+    "shortcutKey": "9",
+    "zoomScale": 100,
+    "order": 8
+   }
+  ],
+  "qgn_locked": true,
+  "anomalous_hashes": {
+   "483_Muse\\museByStableYogi_v25EXTENDEDTURBO.safetensors": {
+    "hash": "",
+    "size": 13491908680
+   },
+   "440_N\\loras\\krea2-Cc-天魔-身材.safetensors": {
+    "hash": "",
+    "size": 228616016
+   },
+   "440_N\\loras\\krea2-Cc风情万种-人像.safetensors": {
+    "hash": "",
+    "size": 342878264
+   },
+   "440_调光lora\\KREA2_Afterlight_v1.safetensors": {
+    "hash": "",
+    "size": 114324824
+   },
+   "440_krea2-可爱脸cuteface.safetensors": {
+    "hash": "",
+    "size": 234680584
+   }
+  },
+  "ds": {
+   "scale": 0.9229599817706443,
+   "offset": [
+    -2905.2852604721356,
+    290.8742985085254
+   ]
+  }
+ },
+ "version": 0.4
+}

@@ -4,15 +4,17 @@ import json
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# XDN SSH 信息（⚠️ 密码从环境变量读，勿硬编码；nssm AppEnvironmentExtra 注入 XDN_PASS）
-XDN_HOST = '100.119.140.33'
-XDN_USER = 'oadan'
+# XDN SSH 信息（⚠️ 内网拓扑/凭据一律从环境变量读，勿硬编码；nssm AppEnvironmentExtra 注入）
+XDN_HOST = os.environ.get('XDN_HOST', '')
+XDN_USER = os.environ.get('XDN_USER', '')
 XDN_PASS = os.environ.get('XDN_PASS', '')
-XDN_PORT = 22
+XDN_PORT = int(os.environ.get('XDN_PORT', '22'))
 
-# ComfyUI
-COMFY_URL = 'http://100.119.140.33:8000'
-COMFY_INPUT_DIR = r'D:\ComfyUI\ComfyUI\input'  # XDN 上 ComfyUI input 目录（上传首帧/参考图）
+# ComfyUI（XDN 远程）
+COMFY_URL = os.environ.get('COMFY_URL', '')
+COMFY_INPUT_DIR = os.environ.get('COMFY_INPUT_DIR', '')   # XDN 上 ComfyUI input 目录（上传首帧/参考图）
+XDN_OUTPUT_SVC_DIR = os.environ.get('XDN_OUTPUT_SVC_DIR', '')  # XDN 上 ComfyUI output\Svc（已生成图目录）
+XDN_LORAS_DIR = os.environ.get('XDN_LORAS_DIR', '')            # XDN 上 ComfyUI models\loras 目录
 
 # 米家（开机卡）— Reasonix 的 miot-mcp 工具，通过本机 /api/send 体系外的 MCP 调用
 # 这里用 MCP 工具，由 Reasonix 进程提供；本服务通过 http 调 reasonix 的 MCP 端口
@@ -35,6 +37,6 @@ RUN_TTL_SECONDS = 86400  # 1 天
 HTTP_HOST = '0.0.0.0'
 HTTP_PORT = 8090
 
-# 米家开机：XDN 开机卡 device 名
-XDN_POWER_DEVICE = '电脑'   # 城市之光·开机卡（lemesh.switch.sw0a04）
-XDN_POWER_HOME = '城市之光'
+# 米家开机：XDN 开机卡 device 名（环境变量注入，含设备 ID）
+XDN_POWER_DEVICE = os.environ.get('XDN_POWER_DEVICE', '')
+XDN_POWER_HOME = os.environ.get('XDN_POWER_HOME', '')

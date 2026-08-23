@@ -132,20 +132,171 @@ def _apply_dynamic_lora(api, nid, node, wv):
     return inputs
 
 
+def _inject_duration(ui_data, seconds):
+    """[2026-08-20] 把前端时长（秒）写入视频模板里标题为「秒」的 PrimitiveFloat 节点
+    （默认 id=135）。该节点下游接了 SimpleMath+ 计算器，会自动换算帧数。
+    找不到匹配节点则跳过（不影响生图等其它模板）。"""
+    for node in (ui_data.get('nodes') or []):
+        if node.get('type') == 'PrimitiveFloat' and (node.get('title') == '秒' or node.get('id') == 135):
+            wv = list(node.get('widgets_values') or [])
+            if wv:
+                wv[0] = seconds
+                node['widgets_values'] = wv
+            return
+
+
+def _inject_video_prompt(ui_data, prompt):
+    """[2026-08-20] 视频模板提示词注入：MiniMaxH3 的 prompt 输入来自 CR Text（Comfyroll）
+    等文本节点，原 _apply_params 只处理 CLIPTextEncode（图片用），CR Text 的 text widget
+    从未被覆盖 → 视频一直用模板残留的演示提示词（COMFYUI 片头/导演署名水印）。
+    这里沿 H3.prompt 输入链路找到文本源节点，把用户 prompt 写入其 text widget。
+    仅当该文本节点的 text 输入无人连线（widget 值）才覆盖，避免误伤外部输入。"""
+    if not prompt:
+        return
+    nodes = ui_data.get('nodes') or []
+    by_id = {n['id']: n for n in nodes}
+    links = {l[0]: l for l in (ui_data.get('links') or [])}
+    for n in nodes:
+        if 'MiniMaxH3' not in (n.get('type') or ''):
+            continue
+        for inp in n.get('inputs') or []:
+            if inp.get('name') != 'prompt':
+                continue
+            lk = inp.get('link')
+            if lk is None or lk not in links:
+                continue
+            src = by_id.get(links[lk][1])
+            if not src:
+                continue
+            st = src.get('type') or ''
+            # 直接文本源：CR Text 等，text 输入无人连线 → widget 在 widgets_values[0]
+            if 'Text' in st and not _has_link_input(src, 'text', links):
+                wv = src.get('widgets_values')
+                if isinstance(wv, list) and wv:
+                    wv[0] = prompt
+                    return
+            # text 输入有连线 → 沿链上溯一层（如 Primitive 中转 → CR Text）
+            for sinp in src.get('inputs') or []:
+                if sinp.get('name') != 'text':
+                    continue
+                slk = sinp.get('link')
+                if slk is not None and slk in links:
+                    src2 = by_id.get(links[slk][1])
+                    if src2 and 'Text' in (src2.get('type') or '') and not _has_link_input(src2, 'text', links):
+                        wv2 = src2.get('widgets_values')
+                        if isinstance(wv2, list) and wv2:
+                            wv2[0] = prompt
+                            return
+
+
+def _has_link_input(node, name, links):
+    """判断节点的某输入槽是否被连线（被连线则不覆盖 widget 值）"""
+    for inp in node.get('inputs') or []:
+        if inp.get('name') == name and inp.get('link') is not None:
+            return True
+    return False
+
+
+def _inject_ratio(ui_data, ratio):
+    """[2026-08-20] 文生视频宽高比注入：把前端比例选择的值写入 ResolutionSelector 节点的
+    aspect_ratio widget（widgets_values[0]）。该节点在 0.5K 总像素下决定生成画面的横竖/比例。
+    找不到节点（帧模式模板无此节点）则跳过。"""
+    if not ratio:
+        return
+    for node in (ui_data.get('nodes') or []):
+        if node.get('type') == 'ResolutionSelector':
+            wv = list(node.get('widgets_values') or [])
+            if wv:
+                wv[0] = ratio
+                node['widgets_values'] = wv
+            return
+
+
+def _collapse_uuid_passthroughs(ui_data):
+    """[2026-08-20] 处理工作流里的 UUID 型透传节点（如显存/内存清理类，type=36位UUID、
+    inputs=['anything']、outputs=['output']）。这类节点 XDN 未注册（/prompt 400 missing_node_type），
+    且是纯透传（不改数据），故在转换前【内联】：
+    - 输出有连接 → 下游 link 直接改指上游来源（数据直通）
+    - 输出无连接（死胡同）→ 直接删除
+    有 widgets 的真实节点（如 Interpolate #546，inputs[0]='images'）不匹配签名，不受影响。"""
+    import re
+    nodes = ui_data.get('nodes') or []
+    links = ui_data.get('links') or []
+    if not nodes or not links:
+        return
+    uuid_re = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+    by_link = {l[0]: l for l in links}
+    passthru = {}
+    for n in nodes:
+        t = n.get('type') or ''
+        if not uuid_re.match(t):
+            continue
+        inps = n.get('inputs') or []
+        outs = n.get('outputs') or []
+        if not inps or not outs:
+            continue
+        if inps[0].get('name') != 'anything' or outs[0].get('name') != 'output':
+            continue  # 非透传签名（如 Interpolate #546），保留
+        in_link = inps[0].get('link')
+        if in_link is None:
+            continue
+        passthru[n['id']] = (in_link, outs[0].get('link'))
+    if not passthru:
+        return
+    # 内联：从透传节点出发的 link 改指上游来源（数据直通）
+    for pid, (in_link, _out_link) in passthru.items():
+        src = by_link.get(in_link)
+        if not src:
+            continue
+        up_node, up_slot = src[1], src[2]
+        for l in links:
+            if l[1] == pid:
+                l[1] = up_node
+                l[2] = up_slot
+    # 删除透传节点及其剩余 links
+    ui_data['nodes'] = [n for n in nodes if n['id'] not in passthru]
+    ui_data['links'] = [l for l in links if l[1] not in passthru and l[3] not in passthru]
+
+
 def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
     """ComfyUI UI 格式 → API 格式。
     params: 可选注入参数 {prompt, width, height, seed, steps, image(远程文件名), prompt2}
     ​返回 (api_payload, meta) 或抛异常"""
     params = params or {}
     oi = object_info if object_info is not None else get_object_info()
+    # [2026-08-20] UUID 透传节点（显存/内存清理类）内联：XDN 未注册，折叠为直连避免 400。
+    # 必须在捕获 nodes/links 之前调用（它原地改写 ui_data）
+    _collapse_uuid_passthroughs(ui_data)
     nodes = ui_data.get('nodes') or []
     links = {l[0]: l for l in (ui_data.get('links') or [])}
     # link: [link_id, from_node, from_slot, to_node, to_slot, type]
 
     by_id = {n['id']: n for n in nodes}
-    # 反推模板：ImageCaptionNode/ShowText/Image Comparer 是"反推 + 对比展示"节点，
-    # 反推由服务端 /reverse_prompt 完成，这里剔除，CLIPTextEncode.text 由 _apply_params 注入
-    _SKIP_CLASS = _CAPTION_NODES + ('ShowText|pysssss', 'Image Comparer (rgthree)', 'PreviewImage')
+    # [2026-08-19] 用户明确要求「不要剥离节点，怕出问题」：所有节点原样发往 XDN 执行，
+    # 包括 PreviewImage / MarkdownNote / Label / ShowText / ImageCaptionNode / Image Comparer 等。
+    # 因此这里不再剔除任何节点（_SKIP_CLASS 置空）。
+    # 说明：
+    #  - 反推模板在【部署副本】里已经把 caption 链（ImageCaptionNode→ShowText→...）剥掉、
+    #    正面 CLIPTextEncode 的 text 置空，由 /reverse_prompt（本机 Ollama）填提示词；
+    #    所以这里即便不剔除，部署副本里也已无 caption 节点。
+    #  - 图片类模板若只有 PreviewImage 没有 SaveImage，由下方 _ensure_save_image 仅【追加】
+    #    SaveImage（保留 PreviewImage），保证网页能下载产物。
+    _SKIP_CLASS = ()
+
+    # [2026-08-20] 时长注入：前端下拉选秒数 → 写入「秒」PrimitiveFloat(#135)，
+    # 下游 SimpleMath+ 计算器自动算帧数（仅视频模板存在该节点）
+    if params and params.get('duration') is not None:
+        _inject_duration(ui_data, params['duration'])
+    # [2026-08-20] 视频提示词注入：H3 的 prompt 输入来自 CR Text（Comfyroll），引擎原注入
+    # 逻辑只处理 CLIPTextEncode（图片用），CR Text 从未被覆盖 → 视频一直用模板残留的
+    # 演示提示词（COMFYUI 片头/导演署名水印）。这里沿 H3.prompt 链路写用户提示词。
+    if params and params.get('prompt') is not None:
+        _inject_video_prompt(ui_data, params['prompt'])
+    # [2026-08-20] 文生视频宽高比注入：前端比例下拉 → ResolutionSelector 的 aspect_ratio
+    # widget（0.5K 总像素下决定横竖/比例）。首尾帧等模板无此节点，自动跳过。
+    if params and params.get('ratio'):
+        _inject_ratio(ui_data, params['ratio'])
+
     api = {}
     meta = {'class_type': {}, 'output': None, 'has_caption': False, 'img2img': False}
 
@@ -173,7 +324,11 @@ def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
         if nid not in api:  # 已被剔除（反推/预览节点）
             continue
         inputs = api[nid]['inputs']
-        wv = list(node.get('widgets_values') or [])
+        # [2026-08-20] VHS_VideoCombine 等节点的 widgets_values 是【单个 dict】（非列表），
+        # 按输入名取值；其余节点是列表按序消费
+        wv_raw = node.get('widgets_values')
+        wv_is_dict = isinstance(wv_raw, dict)
+        wv = list(wv_raw) if not wv_is_dict else wv_raw
         wi = 0
 
         # 动态节点（Nunchaku LoRA Stack）：widgets_values 序列化顺序与 inputs 不同，
@@ -209,7 +364,12 @@ def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
                     inputs[name] = [src_id, l[2]]
             elif is_widget_inp:
                 # widget 输入：从 wv 消费
-                if wi < len(wv):
+                if wv_is_dict:
+                    # dict 型 widgets_values（VHS 等）：按输入名直接取值
+                    val = wv.get(name)
+                    if val is not None:
+                        inputs[name] = val
+                elif wi < len(wv):
                     val = wv[wi]
                     wi += 1
                     # control_after_generate 处理：INT 类 widget 在 ComfyUI 前端
@@ -266,8 +426,8 @@ def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
     if not meta['output']:
         meta['output'] = 'image'  # 默认按图片处理
 
-    # 输出归一化：PreviewImage 不保存文件（网页/API 拿不到产物），替换为 SaveImage。
-    # SaveVideo 保留（视频必须 SaveVideo）。若已是 SaveImage/SaveVideo 则跳过。
+    # 输出归一化：图片类模板若只有 PreviewImage（不落盘，网页拿不到产物），
+    # 则【追加】一个 SaveImage（PreviewImage 保留）；视频类保留 VHS_VideoCombine。
     if meta['output'] == 'image':
         _ensure_save_image(api, meta, save_prefix)
 
@@ -275,10 +435,13 @@ def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
 
 
 def _ensure_save_image(api, meta, save_prefix='tpl/out'):
-    """确保图片类模板有 SaveImage 输出节点：把 PreviewImage（不落盘）替换为 SaveImage。
-    若已有 SaveImage 则不动。返回 filename_prefix 用模板名（由调用方设置）"""
-    has_save = any(nd['class_type'] == 'SaveImage' for nd in api.values())
-    if has_save:
+    """确保图片类模板有可下载的输出节点：
+    - 已有 SaveImage → 不动
+    - 已有 PreviewImage → 不动（[2026-08-20] PreviewImage 的 temp 产物可通过
+      /view?type=temp 取回，且不写入 XDN output 目录、不累积历史文件，符合需求）
+    - 两者皆无 → 追加 SaveImage（否则无产物可下载）"""
+    cts = [nd['class_type'] for nd in api.values()]
+    if 'SaveImage' in cts or 'PreviewImage' in cts:
         return
     # 找输出 IMAGE 的节点：VAEDecode 类节点的输出 0 就是 IMAGE（LATENT→IMAGE 解码）
     src_ref = None
@@ -309,6 +472,7 @@ def _apply_params(api, by_id, params, oi, links=None):
     prompt = params.get('prompt')
     prompt2 = params.get('prompt2')
     image = params.get('image')
+    images = params.get('images')  # [首帧, 尾帧, ...] 按 LoadImage 节点顺序注入（视频首尾帧模板）
     links = links or {}
 
     # 收集节点信息
@@ -415,14 +579,21 @@ def _apply_params(api, by_id, params, oi, links=None):
             if 'denoise' in params:
                 api[nid]['inputs']['denoise'] = float(params['denoise'])
 
-    # 图片注入 LoadImage
-    if image and loadimg_nodes:
+    # 图片注入 LoadImage：images（按节点顺序，首帧→第1个 LoadImage、尾帧→第2个）优先，
+    # 否则单 image 注入所有 LoadImage（图生图/反推模板）
+    if images and loadimg_nodes:
+        for idx, nid in enumerate(loadimg_nodes):
+            if idx < len(images) and images[idx]:
+                api[nid]['inputs']['image'] = images[idx]
+    elif image and loadimg_nodes:
         for nid in loadimg_nodes:
             api[nid]['inputs']['image'] = image
 
 
-def classify_template(ui_data):
-    """识别模板类型：文生图/图生图/反推+图生图/视频，返回 {kind, need_image, need_caption, output}"""
+def classify_template(ui_data, name=''):
+    """识别模板类型：文生图/图生图/反推+图生图/视频，返回 {kind, need_image, need_caption, output}
+    name: 模板文件名。反推模板的部署副本已剥离 ImageCaptionNode 等节点（has_caption 失效），
+    故按"文件名含『反推』且为 img2img 结构"补充判定，保证 need_caption/kind 正确。"""
     meta = {'kind': 'unknown', 'need_image': False, 'need_caption': False, 'output': 'image'}
     cts = [n.get('type') for n in (ui_data.get('nodes') or [])]
     has_latent = any(t in _LATENT_NODE_TYPES for t in cts)
@@ -431,12 +602,13 @@ def classify_template(ui_data):
     has_video = any(t in _VIDEO_OUTPUT_NODES for t in cts)
     has_img2img = has_loadimg and any(
         n.get('type') == 'VAEEncode' for n in (ui_data.get('nodes') or []))
+    is_reverse = has_caption or ('反推' in (name or '') and has_img2img)
 
     if has_video:
         meta['kind'] = 'video'
         meta['output'] = 'video'
         meta['need_image'] = has_loadimg
-    elif has_caption:
+    elif is_reverse:
         meta['kind'] = 'caption_img2img'
         meta['need_image'] = True
         meta['need_caption'] = True
@@ -462,6 +634,61 @@ def load_template(name):
         return json.load(f), path
 
 
+_LORA_SIMPLE_NODES = ('LoraLoader', 'LoraLoaderModelOnly', 'LoraLoaderModelOnlyMulti')
+_LORA_STACK_NODES = ('NunchakuQwenImageLoraStackV3', 'NunchakuZImageTurboLoraStackV4')
+
+
+def _extract_template_lora(nodes):
+    """提取模板内置的 lora 信息（名称+强度），供前端只读展示。
+    支持：LoraLoader/LoraLoaderModelOnly 简单节点；Nunchaku LoRA Stack 动态节点。
+    返回 [{'name': str, 'strength': float|None}]；模板无 lora 返回 []"""
+    out = []
+    for n in nodes or []:
+        if n.get('mode') == 4:  # bypass 节点跳过
+            continue
+        ct = n.get('type') or ''
+        wv = list(n.get('widgets_values') or [])
+        if ct in _LORA_SIMPLE_NODES:
+            # widgets_values = [lora_name, strength]（部分节点还有 clip 强度位）
+            if len(wv) >= 1 and isinstance(wv[0], str) and wv[0]:
+                try:
+                    st = float(wv[1]) if len(wv) >= 2 else None
+                except (TypeError, ValueError):
+                    st = None
+                out.append({'name': wv[0], 'strength': st})
+        elif ct in _LORA_STACK_NODES:
+            # 头部 [control, lora_count, toggle_all, ...]（V3 5 位 / V4 4 位），之后每 slot [name, ..., strength]（V3）或 [name, strength, ...]（V4）
+            try:
+                count = int(wv[1]) if len(wv) >= 2 and str(wv[1]).lstrip('-').isdigit() else 0
+            except (TypeError, ValueError):
+                count = 0
+            if ct == 'NunchakuQwenImageLoraStackV3':
+                base = 5
+                for i in range(count):
+                    idx = base + i * 3
+                    if idx + 2 < len(wv) and isinstance(wv[idx], str) and wv[idx]:
+                        try:
+                            st = float(wv[idx + 2])
+                        except (TypeError, ValueError):
+                            st = None
+                        out.append({'name': wv[idx], 'strength': st})
+            else:  # V4
+                idx = 5
+                slot = 0
+                while idx < len(wv) and slot < count:
+                    if isinstance(wv[idx], str):
+                        try:
+                            st = float(wv[idx + 1]) if idx + 1 < len(wv) else None
+                        except (TypeError, ValueError):
+                            st = None
+                        out.append({'name': wv[idx], 'strength': st})
+                        slot += 1
+                        idx += 2
+                    else:
+                        idx += 1
+    return out
+
+
 def list_templates():
     """扫描 templates/ 目录，返回每个模板的描述信息（供网页/API 列表）"""
     out = []
@@ -474,7 +701,7 @@ def list_templates():
         try:
             with open(path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-            meta = classify_template(data)
+            meta = classify_template(data, fn)
             nodes = data.get('nodes') or []
             out.append({
                 'name': fn[:-5] if fn.endswith('.json') else fn[:-6],
@@ -484,6 +711,7 @@ def list_templates():
                 'need_image': meta['need_image'],
                 'need_caption': meta['need_caption'],
                 'node_count': len(nodes),
+                'lora': _extract_template_lora(nodes),
             })
         except Exception as e:
             out.append({'name': fn, 'file': fn, 'kind': 'error', 'error': str(e)})
