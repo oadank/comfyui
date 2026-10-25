@@ -1,0 +1,149 @@
+{
+ "41": {
+  "class_type": "CheckpointLoaderSimple",
+  "inputs": {
+   "ckpt_name": "yue2_3b_int8_convrot.safetensors"
+  }
+ },
+ "54": {
+  "class_type": "PrimitiveStringMultiline",
+  "inputs": {
+   "value": "{{STYLE}}"
+  }
+ },
+ "55": {
+  "class_type": "PrimitiveStringMultiline",
+  "inputs": {
+   "value": "{{PROMPT}}"
+  }
+ },
+ "42": {
+  "class_type": "YuE2GenerateABC",
+  "inputs": {
+   "clip": [
+    "41",
+    1
+   ],
+   "style": [
+    "54",
+    0
+   ],
+   "lyrics": [
+    "55",
+    0
+   ],
+   "seed": 42,
+   "mode": "full",
+   "max_tokens": 8192,
+   "cfg_scale": 0.7,
+   "temperature": 0.7,
+   "max_abc_tokens": 8192,
+   "top_p": 0.9,
+   "top_k": 30,
+   "repetition_penalty": 1.005,
+   "penalty_window": 64
+  }
+ },
+ "46": {
+  "class_type": "YuE2GenerateMusic",
+  "inputs": {
+   "clip": [
+    "41",
+    1
+   ],
+   "style": [
+    "54",
+    0
+   ],
+   "lyrics": [
+    "55",
+    0
+   ],
+   "abc": [
+    "42",
+    0
+   ],
+   "seed": 42,
+   "mode": "full",
+   "max_duration": 120,
+   "cfg_scale": 1,
+   "temperature": 0.7,
+   "top_p": 0.9,
+   "top_k": 30,
+   "repetition_penalty": 1.005,
+   "penalty_window": 64,
+   "max_abc_tokens": 8192
+  }
+ },
+ "51": {
+  "class_type": "EmptyYuE2LatentAudio",
+  "inputs": {
+   "seconds": [
+    "46",
+    1
+   ],
+   "batch_size": 1
+  }
+ },
+ "50": {
+  "class_type": "KSampler",
+  "inputs": {
+   "model": [
+    "41",
+    0
+   ],
+   "positive": [
+    "46",
+    0
+   ],
+   "negative": [
+    "48",
+    0
+   ],
+   "latent_image": [
+    "51",
+    0
+   ],
+   "seed": 42,
+   "steps": 32,
+   "cfg": 1,
+   "sampler_name": "dpm_2",
+   "scheduler": "sgm_uniform",
+   "denoise": 1
+  }
+ },
+ "52": {
+  "class_type": "VAEDecodeAudio",
+  "inputs": {
+   "samples": [
+    "50",
+    0
+   ],
+   "vae": [
+    "41",
+    2
+   ]
+  }
+ },
+ "10": {
+  "class_type": "SaveAudioAdvanced",
+  "inputs": {
+   "audio": [
+    "52",
+    0
+   ],
+   "filename_prefix": "audio/YuE2",
+   "format": "flac",
+   "quality": "V0"
+  }
+ },
+ "48": {
+  "class_type": "ConditioningZeroOut",
+  "inputs": {
+   "conditioning": [
+    "46",
+    0
+   ]
+  }
+ }
+}

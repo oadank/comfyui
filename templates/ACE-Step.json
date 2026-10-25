@@ -1,0 +1,126 @@
+{
+ "104": {
+  "class_type": "UNETLoader",
+  "inputs": {
+   "unet_name": "acestep_v1.5_xl_turbo_bf16.safetensors",
+   "weight_dtype": "default"
+  }
+ },
+ "105": {
+  "class_type": "DualCLIPLoader",
+  "inputs": {
+   "clip_name1": "qwen_0.6b_ace15.safetensors",
+   "clip_name2": "qwen_4b_ace15.safetensors",
+   "type": "ace"
+  }
+ },
+ "106": {
+  "class_type": "VAELoader",
+  "inputs": {
+   "vae_name": "ace_1.5_vae.safetensors"
+  }
+ },
+ "94": {
+  "class_type": "TextEncodeAceStepAudio1.5",
+  "inputs": {
+   "clip": [
+    "105",
+    0
+   ],
+   "lyrics": "{{PROMPT}}",
+   "seed": 42,
+   "duration": 30,
+   "cfg_scale": 2.0,
+   "temperature": 0.85,
+   "tags": "{{STYLE}}",
+   "bpm": 120,
+   "step": 1,
+   "timesignature": "4",
+   "language": "en",
+   "keyscale": "C major",
+   "generate_audio_codes": true,
+   "top_p": 0.9,
+   "top_k": 0,
+   "min_p": 0.0
+  }
+ },
+ "98": {
+  "class_type": "EmptyAceStep1.5LatentAudio",
+  "inputs": {
+   "seconds": 120,
+   "batch_size": 1
+  }
+ },
+ "78": {
+  "class_type": "ModelSamplingAuraFlow",
+  "inputs": {
+   "model": [
+    "104",
+    0
+   ],
+   "shift": 3
+  }
+ },
+ "47": {
+  "class_type": "ConditioningZeroOut",
+  "inputs": {
+   "conditioning": [
+    "94",
+    0
+   ]
+  }
+ },
+ "3": {
+  "class_type": "KSampler",
+  "inputs": {
+   "model": [
+    "78",
+    0
+   ],
+   "positive": [
+    "94",
+    0
+   ],
+   "negative": [
+    "47",
+    0
+   ],
+   "latent_image": [
+    "98",
+    0
+   ],
+   "seed": 42,
+   "steps": 8,
+   "cfg": 1,
+   "sampler_name": "euler",
+   "scheduler": "simple",
+   "denoise": 1
+  }
+ },
+ "18": {
+  "class_type": "VAEDecodeAudio",
+  "inputs": {
+   "samples": [
+    "3",
+    0
+   ],
+   "vae": [
+    "106",
+    0
+   ]
+  }
+ },
+ "111": {
+  "class_type": "SaveAudioAdvanced",
+  "inputs": {
+   "audio": [
+    "18",
+    0
+   ],
+   "filename_prefix": "audio/ACE_Step",
+   "format": "mp3",
+   "quality": "V0",
+   "format.quality": "V0"
+  }
+ }
+}

@@ -18,7 +18,14 @@ _OBJECT_INFO_LOCK = threading.Lock()
 _CONTROL_VALUES = {'fixed', 'randomize', 'increment', 'decrement'}
 
 # 需要注入"提示词"的节点类型（text 输入）
-_PROMPT_NODE_TYPES = ('CLIPTextEncode', 'CLIPTextEncodeFlux', 'CLIPTextEncodeSDXL')
+_PROMPT_NODE_TYPES = ('CLIPTextEncode', 'CLIPTextEncodeFlux', 'CLIPTextEncodeSDXL',
+                      'TextEncodeQwenImage21', 'TextEncodeQwenImageEdit', 'TextEncodeQwenImageEditPlus',
+                      'MiniMaxH3ImageToVideo')
+# [2026-09-22] 提示词输入名不是 text 的节点类型 -> 真实 widget 名
+_PROMPT_INPUT_NAME = {'TextEncodeQwenImage21': 'prompt',
+                      'TextEncodeQwenImageEdit': 'prompt',
+                      'TextEncodeQwenImageEditPlus': 'prompt',
+                      'MiniMaxH3ImageToVideo': 'prompt'}
 # 尺寸注入节点
 _LATENT_NODE_TYPES = ('EmptyLatentImage', 'EmptySD3LatentImage', 'EmptyFluxLatentImage')
 # 图生图：图片输入节点
@@ -73,6 +80,40 @@ def _input_type(oi, class_type, input_name):
 
 def _is_combo(typ):
     return isinstance(typ, (list, tuple)) and typ and not isinstance(typ[0], dict)
+
+
+# [2026-10-02] QuantFunc loader 的 widgets_values 序列化特例（实测官方工作流反推）：
+# hidden 的 model_config 占第 2 位，且 sol_tau/step_cache/block_cache 在默认值时不出现在
+# widgets_values 里。两种实测布局：
+#   5 值（Krea2/Qwen）: [transformer, model_config, attention_backend, quality_enhance, pinned_memory]
+#   9 值（H3）        : [transformer, model_config, attention_backend, sol_tau, step_cache,
+#                       block_cache, quality_enhance, audio_enhance, pinned_memory]
+_QUANTFUNC_LOADERS = ('QuantFuncKrea2Loader', 'QuantFuncQwenImage21Loader', 'QuantFuncH3Loader',
+                      'QuantFuncLTXLoader')
+
+
+def _apply_quantfunc_loader(api, nid, node, wv):
+    ct = node['type']
+    inputs = api[nid]['inputs']
+    if not wv:
+        return
+    inputs['transformer'] = wv[0]
+    if len(wv) >= 3:
+        inputs['attention_backend'] = wv[2]
+    if len(wv) >= 9:  # H3/LTX 完整布局
+        inputs['model_config'] = wv[1]
+        inputs['sol_tau'] = wv[3]
+        inputs['step_cache'] = wv[4]
+        if len(wv) > 5:
+            inputs['block_cache'] = wv[5]
+        inputs['quality_enhance'] = wv[6]
+        if ct in ('QuantFuncH3Loader', 'QuantFuncLTXLoader'):
+            inputs['audio_enhance'] = wv[7]
+        inputs['pinned_memory'] = wv[8]
+    elif len(wv) >= 5:  # Krea2/Qwen 精简布局
+        inputs['model_config'] = wv[1]
+        inputs['quality_enhance'] = wv[3]
+        inputs['pinned_memory'] = wv[4]
 
 
 # 动态节点 widgets_values 序列化顺序特例（实测反推）：
@@ -198,18 +239,67 @@ def _has_link_input(node, name, links):
 
 
 def _inject_ratio(ui_data, ratio):
-    """[2026-08-20] 文生视频宽高比注入：把前端比例选择的值写入 ResolutionSelector 节点的
-    aspect_ratio widget（widgets_values[0]）。该节点在 0.5K 总像素下决定生成画面的横竖/比例。
-    找不到节点（帧模式模板无此节点）则跳过。"""
+    """把比例写入 ResolutionSelector 的 aspect_ratio widget（widgets_values[0]）。
+    [2026-09-29] 支持短名: "16:9" / "横版" / "landscape" → "16:9 (Widescreen)"。
+    模板里 Krea2/QW_image2.1 文生图默认写死 9:16 竖版，不注入就永远竖图。"""
     if not ratio:
         return
+    r = str(ratio).strip()
+    # 短名 → ComfyUI combo 全名
+    aliases = {
+        '16:9': '16:9 (Widescreen)', '16/9': '16:9 (Widescreen)',
+        '横版': '16:9 (Widescreen)', '横屏': '16:9 (Widescreen)',
+        'landscape': '16:9 (Widescreen)', 'widescreen': '16:9 (Widescreen)',
+        '9:16': '9:16 (Portrait Widescreen)', '9/16': '9:16 (Portrait Widescreen)',
+        '竖版': '9:16 (Portrait Widescreen)', '竖屏': '9:16 (Portrait Widescreen)',
+        'portrait': '9:16 (Portrait Widescreen)',
+        '1:1': '1:1 (Square)', 'square': '1:1 (Square)', '方图': '1:1 (Square)',
+        '3:4': '3:4 (Portrait Standard)', '4:3': '4:3 (Landscape Standard)',
+    }
+    rl = r.lower()
+    if rl in aliases:
+        r = aliases[rl]
     for node in (ui_data.get('nodes') or []):
         if node.get('type') == 'ResolutionSelector':
             wv = list(node.get('widgets_values') or [])
             if wv:
-                wv[0] = ratio
+                wv[0] = r
                 node['widgets_values'] = wv
             return
+        # 兜底：EmptyLatentImage 也要改（有的模板不走 ResolutionSelector）
+        if node.get('type') == 'EmptyLatentImage':
+            wv = list(node.get('widgets_values') or [])
+            if len(wv) >= 2:
+                wh = _ratio_to_wh(r)
+                if wh:
+                    wv[0], wv[1] = wh
+                    node['widgets_values'] = wv
+
+
+def _ratio_to_wh(ratio_name):
+    """combo 全名 → (width, height)"""
+    m = {
+        '16:9 (Widescreen)': (1536, 864), '9:16 (Portrait Widescreen)': (864, 1536),
+        '1:1 (Square)': (1024, 1024), '3:4 (Portrait Standard)': (768, 1024),
+        '4:3 (Landscape Standard)': (1024, 768), '21:9 (Ultrawide)': (1680, 720),
+    }
+    return m.get(ratio_name)
+
+def _ratio_from_wh(w, h):
+    """width/height → ResolutionSelector combo 全名。决定横竖版的关键。"""
+    try:
+        w = float(w); h = float(h)
+    except Exception:
+        return None
+    if w <= 0 or h <= 0:
+        return None
+    if h > w * 1.2:
+        return '9:16 (Portrait Widescreen)'
+    if h > w * 1.05:
+        return '3:4 (Portrait Standard)'
+    if w > h * 1.2:
+        return '16:9 (Widescreen)'
+    return '1:1 (Square)'
 
 
 def _collapse_uuid_passthroughs(ui_data):
@@ -258,6 +348,44 @@ def _collapse_uuid_passthroughs(ui_data):
     ui_data['links'] = [l for l in links if l[1] not in passthru and l[3] not in passthru]
 
 
+_PATH_INPUT_KEYS = {
+    'unet_name', 'ckpt_name', 'lora_name', 'vae_name',
+    'clip_name', 'clip_name1', 'clip_name2', 'clip_name3', 'clip_name4',
+    'control_net_name', 'style_model_name', 'upscale_model', 'gligen_name',
+    'sams_path', 'audio_file', 'video_file', 'pose_file', 'prompt_file',
+}
+
+
+def _normalize_path_sep(api):
+    """把工作流里模型/LoRA 等文件的路径分隔符校正成【当前后端系统】的格式。
+
+    同一套模板在 XDN(Windows) 与 XDB(Debian) 之间共用：
+      - Windows 后端：ComfyUI 的 get_filename_list 返回 'Krea2\\foo.safetensors'
+      - Linux  后端：返回 'Krea2/foo.safetensors'
+    分隔符不匹配会被 ComfyUI 判成 "Value not in list" → 整个 prompt 400。
+    """
+    try:
+        osname = config.backend_os_name()
+    except Exception:
+        osname = ''
+    if not osname:
+        return
+    sep = '\\' if osname == 'nt' else '/'
+
+    def walk(obj):
+        if isinstance(obj, dict):
+            for k, v in list(obj.items()):
+                if isinstance(v, str) and k in _PATH_INPUT_KEYS and ('\\' in v or '/' in v):
+                    obj[k] = v.replace('/', sep).replace('\\', sep)
+                elif isinstance(v, (dict, list)):
+                    walk(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                walk(item)
+
+    walk(api)
+
+
 def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
     """ComfyUI UI 格式 → API 格式。
     params: 可选注入参数 {prompt, width, height, seed, steps, image(远程文件名), prompt2}
@@ -281,7 +409,9 @@ def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
     #    所以这里即便不剔除，部署副本里也已无 caption 节点。
     #  - 图片类模板若只有 PreviewImage 没有 SaveImage，由下方 _ensure_save_image 仅【追加】
     #    SaveImage（保留 PreviewImage），保证网页能下载产物。
-    _SKIP_CLASS = ()
+    # [2026-10-02] 纯注释节点（MarkdownNote/Note/Label）XDN 未注册，原样发必 400
+    #  （QuantFunc 官方工作流实测），剥离它们不影响任何功能节点，故加入跳过清单。
+    _SKIP_CLASS = ('MarkdownNote', 'Note', 'Label')
 
     # [2026-08-20] 时长注入：前端下拉选秒数 → 写入「秒」PrimitiveFloat(#135)，
     # 下游 SimpleMath+ 计算器自动算帧数（仅视频模板存在该节点）
@@ -294,8 +424,13 @@ def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
         _inject_video_prompt(ui_data, params['prompt'])
     # [2026-08-20] 文生视频宽高比注入：前端比例下拉 → ResolutionSelector 的 aspect_ratio
     # widget（0.5K 总像素下决定横竖/比例）。首尾帧等模板无此节点，自动跳过。
+    # [2026-09-29] 文生图同样认 width/height → 推导比例；否则 Krea2/QW 模板永远竖版
     if params and params.get('ratio'):
         _inject_ratio(ui_data, params['ratio'])
+    elif params and params.get('width') and params.get('height'):
+        _derived = _ratio_from_wh(params['width'], params['height'])
+        if _derived:
+            _inject_ratio(ui_data, _derived)
 
     api = {}
     meta = {'class_type': {}, 'output': None, 'has_caption': False, 'img2img': False}
@@ -328,13 +463,27 @@ def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
         # 按输入名取值；其余节点是列表按序消费
         wv_raw = node.get('widgets_values')
         wv_is_dict = isinstance(wv_raw, dict)
-        wv = list(wv_raw) if not wv_is_dict else wv_raw
+        wv = wv_raw if wv_is_dict else list(wv_raw or [])
         wi = 0
 
         # 动态节点（Nunchaku LoRA Stack）：widgets_values 序列化顺序与 inputs 不同，
         # 走专用解析（实测反推的映射）
         if ct in _DYNAMIC_WIDGET_ORDER:
             _apply_dynamic_lora(api, nid, node, wv)
+            for inp in node.get('inputs') or []:
+                link_id = inp.get('link')
+                if link_id is not None and link_id in links:
+                    l = links[link_id]
+                    src_id = str(l[1])
+                    if src_id in api:
+                        inputs[inp['name']] = [src_id, l[2]]
+            continue
+
+        # [2026-10-02] QuantFunc loader：widgets_values 序列化含 hidden model_config 且
+        # 省略默认值 widget，通用按序消费会错位（实测 attention_backend 吃到 model_config
+        # 的值），走专用解析
+        if ct in _QUANTFUNC_LOADERS and not wv_is_dict:
+            _apply_quantfunc_loader(api, nid, node, wv)
             for inp in node.get('inputs') or []:
                 link_id = inp.get('link')
                 if link_id is not None and link_id in links:
@@ -431,6 +580,7 @@ def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
     if meta['output'] == 'image':
         _ensure_save_image(api, meta, save_prefix)
 
+    _normalize_path_sep(api)
     return api, meta
 
 
@@ -483,7 +633,7 @@ def _apply_params(api, by_id, params, oi, links=None):
     for nid, nd in api.items():
         ct = nd['class_type']
         if ct in _PROMPT_NODE_TYPES:
-            prompt_nodes.append((nid, 'text'))
+            prompt_nodes.append((nid, _PROMPT_INPUT_NAME.get(ct, 'text')))
         if ct in _LATENT_NODE_TYPES:
             latent_nodes.append(nid)
         if ct == 'KSampler':
@@ -525,7 +675,7 @@ def _apply_params(api, by_id, params, oi, links=None):
                 src = links[lk]
                 sn = by_id.get(src[1])
                 if sn and sn.get('type') in _PROMPT_NODE_TYPES:
-                    positive_target = str(src[1])
+                    positive_target = (str(src[1]), _PROMPT_INPUT_NAME.get(sn.get('type'), 'text'))
                     break
             if positive_target:
                 break
@@ -549,7 +699,7 @@ def _apply_params(api, by_id, params, oi, links=None):
                 if caption_target:
                     break
         if positive_target:
-            api[positive_target]['inputs']['text'] = prompt
+            api[positive_target[0]]['inputs'][positive_target[1]] = prompt
         elif caption_target:
             api[caption_target]['inputs']['text'] = prompt
         else:
@@ -600,8 +750,12 @@ def classify_template(ui_data, name=''):
     has_loadimg = any(t in _IMAGE_INPUT_NODES for t in cts)
     has_caption = any(t in _CAPTION_NODES for t in cts)
     has_video = any(t in _VIDEO_OUTPUT_NODES for t in cts)
+    # [2026-09-22] Qwen-Edit 架构无 VAEEncode，参考图直接进文本编码节点
+    _QWEN_EDIT_TE = ('TextEncodeQwenImageEdit', 'TextEncodeQwenImageEditPlus',
+                     'TextEncodeQwenImageEditPlus_lrzjason', 'TextEncodeQwenImage21')
     has_img2img = has_loadimg and any(
-        n.get('type') == 'VAEEncode' for n in (ui_data.get('nodes') or []))
+        (n.get('type') == 'VAEEncode' or n.get('type') in _QWEN_EDIT_TE)
+        for n in (ui_data.get('nodes') or []))
     is_reverse = has_caption or ('反推' in (name or '') and has_img2img)
 
     if has_video:

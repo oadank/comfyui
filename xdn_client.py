@@ -149,11 +149,18 @@ class XDNStatus:
         若在 status._lock 内执行会阻塞 /status 等所有读 state 的请求（页面刷新卡死）"""
         while not self._stop:
             try:
-                # 1. 保持 SSH 长连接（开着就连上）—— 锁外，最坏 15s
+                # 1. 先查 ComfyUI（不依赖 SSH；config.COMFY_URL 会自动跟随当前后端）
+                #    ⚠️ 必须排在 SSH 之前：XDN 系统没启动时 connect() 要卡满超时，
+                #    排在后面会让 comfyui 状态长时间不刷新（明明后端活着却显示 offline）
+                comfy_ok = self._check_comfyui()
+                with self._lock:
+                    self.state['comfyui'] = comfy_ok
+                    self.state['last_check'] = time.time()
+
+                # 2. 保持 SSH 长连接（开着就连上）—— 锁外，最坏 15s
                 if not self.ssh.is_connected():
                     self.ssh.connect()
-                # 2. 查 ComfyUI 8000（锁外）
-                comfy_ok = self._check_comfyui()
+
                 gpu = None
                 if self.ssh.is_connected():
                     try:
@@ -171,8 +178,6 @@ class XDNStatus:
                             self._hardware_done = True
                 with self._lock:  # 锁内只做快速赋值
                     self.state['ssh'] = self.ssh.status
-                    self.state['comfyui'] = comfy_ok
-                    self.state['last_check'] = time.time()
                     if gpu:
                         self.state['gpu'] = gpu
             except Exception as e:
@@ -318,17 +323,23 @@ class ComfyUIGenerator:
         return {'value': v, 'max': m, 'pct': pct}
 
     def _ws_listen(self):
-        """监听 ComfyUI WebSocket 拿真实进度（progress 事件 value/max）"""
         try:
             import websocket
         except Exception:
             return
+        import time as _t
+        backoff = 2
         while True:
+            if self._cur_pid is None:
+                backoff = 2
+                _t.sleep(3)
+                continue
             try:
                 import urllib.parse
                 ws = websocket.create_connection(
-                    f"{config.COMFY_URL.replace('http', 'ws')}/ws?clientId=comfysvc-progress",
+                    config.COMFY_URL.replace('http', 'ws') + '/ws?clientId=comfysvc-progress',
                     timeout=10)
+                backoff = 2
                 while True:
                     msg = ws.recv()
                     if not msg:
@@ -337,13 +348,13 @@ class ComfyUIGenerator:
                         data = json.loads(msg)
                         if data.get('type') == 'progress':
                             d = data.get('data', {})
-                            import time as _t
                             self._progress = {'value': d.get('value', 0), 'max': d.get('max', 0),
                                               'ts': _t.time(), 'pid': d.get('prompt_id')}
                     except Exception:
                         pass
             except Exception:
-                time.sleep(5)  # 断线重连
+                _t.sleep(backoff)
+                backoff = min(backoff * 2, 60)
 
     def _post(self, path, data):
         req = urllib.request.Request(f'{self.base}{path}',
@@ -493,4 +504,77 @@ class ComfyUIGenerator:
         pid = res['prompt_id']
         # VideoHelperSuite SaveVideo 把 mp4 输出在 'images' 键下（animated 只是 [true] 标志）
         v = self.wait_output(pid, 'images')
+        return v
+
+    def gen_video_ref2v(self, prompt, ref_images_remote, duration_s=7, aspect='9:16'):
+        """H3 Ref2VA 参考复刻——完整质量链，与 XDN 工作流库
+        视频/minimax_h3（多张关键帧参考复刻）.json 同构（不是 TE-H3 那种直出简版）：
+        - 最多 9 张 ref_image_0..8（AD_MiniMax_Ref2V，ref_image_size=max）当 <Picture N> 角色/三视图参考
+        - 画布尺寸跟随第一张参考图（LoadImage→ImageScaleToTotalPixels 0.5MP→GetImageSize），
+          aspect 参数在参考模式下忽略（工作流本就不锁死画幅）
+        - 后处理链：FL_RIFE rife49 2x 插帧(24→48fps) → ImageScaleBy lanczos ×2 → FastFilmGrain(0.015/0.25/1)
+          → VHS_VideoCombine h264-mp4/yuv420p/crf19/48fps；链间 easy 清缓存节点是显存管理，禁删
+        - 模型栈与首尾帧共用（fl2va int8 + turbo 4step LoRA@0.75 + TESpeed + 8 步）
+        🔴 手工组图、不走 template_engine：其提示词注入只认类名含 'MiniMaxH3' 的节点，
+        AD_MiniMax_Ref2V 不含该串，走模板路线提示词会静默为空（2026-09-23 白烧 75 分钟换来的教训）。
+        返回输出视频文件名。"""
+        if not ref_images_remote:
+            raise ValueError('ref2v 至少需要一张参考图')
+        length = max(5, round(duration_s * 24))
+        length = length + (5 - (length % 17)) % 17
+        payload = {
+            "129": {"class_type": "UNETLoader", "inputs": {"unet_name": "MINIMAX-H3\\minimax_h3_fl2va_pruned_int8_convrot.safetensors", "weight_dtype": "default"}},
+            "196": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["129", 0], "lora_name": "minimax_h3_fl2v_lightx2v_turbo_4step_v0.1_comfy.safetensors", "strength_model": 0.75}},
+            "181": {"class_type": "PathchSageAttentionKJ", "inputs": {"model": ["196", 0], "sage_attention": "disabled"}},
+            "136": {"class_type": "TESpeedMiniMaxH3", "inputs": {"model": ["181", 0], "processing_control_value": 0.085, "processing_percent_1": 0.1, "processing_percent_2": 0.9, "mcs": 2, "device": "auto", "mode": "4-step LoRA"}},
+            "130": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "type": "minimax"}},
+            "121": {"class_type": "VAELoader", "inputs": {"vae_name": "minimax_h3_video_vae_fp16.safetensors"}},
+            "122": {"class_type": "VAELoader", "inputs": {"vae_name": "minimax_h3_audio_vae_fp32.safetensors"}},
+            "233": {"class_type": "CR Text", "inputs": {"text": prompt}},
+            # 🔴 noise_mode=randomize（GPU 噪声）：照抄 XDN 参考复刻工作流。cpu 噪声与
+            #   AD_MiniMax_Ref2V 的 CUDA latent 在 TESpeed cache 路径上撞设备（2026-10-04 实测）
+            "131": {"class_type": "RandomNoise", "inputs": {"noise_seed": 42, "noise_mode": "randomize"}},
+            "128": {"class_type": "BasicGuider", "inputs": {"model": ["136", 0], "conditioning": ["133", 0]}},
+            "125": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "res_multistep"}},
+            "126": {"class_type": "BasicScheduler", "inputs": {"model": ["136", 0], "scheduler": "simple", "steps": 8, "denoise": 1}},
+            "127": {"class_type": "SamplerCustomAdvanced", "inputs": {"noise": ["131", 0], "guider": ["128", 0], "sampler": ["125", 0], "sigmas": ["126", 0], "latent_image": ["133", 1]}},
+            "124": {"class_type": "VAEDecode", "inputs": {"samples": ["127", 0], "vae": ["121", 0]}},
+            "123": {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["127", 0], "vae": ["122", 0]}},
+            # 画布尺寸跟随第一张参考图（同 XDN 工作流 114→556→557→119→120→133 接线）。
+            # 🔴 556/557 这对清缓存节点在采样前跑，专治 TESpeed _MiniMaxH3Cache 跨任务脏缓存
+            # （分辨率变了不撞 cache 会直接 device mismatch execution_error，2026-10-04 实测）——禁删
+            "114": {"class_type": "LoadImage", "inputs": {"image": ref_images_remote[0]}},
+            "556": {"class_type": "easy clearCacheAll", "inputs": {"anything": ["114", 0]}},
+            "557": {"class_type": "easy cleanGpuUsed", "inputs": {"anything": ["556", 0]}},
+            "119": {"class_type": "ImageScaleToTotalPixels", "inputs": {"image": ["557", 0], "upscale_method": "lanczos", "megapixels": 0.5, "resolution_steps": 32}},
+            "120": {"class_type": "GetImageSize", "inputs": {"image": ["119", 0]}},
+            # 完整后处理链（照抄 XDN 参考复刻工作流，含清缓存节点）
+            "558": {"class_type": "easy clearCacheAll", "inputs": {"anything": ["124", 0]}},
+            "559": {"class_type": "easy cleanGpuUsed", "inputs": {"anything": ["558", 0]}},
+            "565": {"class_type": "FL_RIFE", "inputs": {"images": ["559", 0], "ckpt_name": "rife49", "multiplier": 2, "ensemble": True}},
+            "560": {"class_type": "RebatchImages", "inputs": {"images": ["565", 0], "batch_size": 64}},
+            "564": {"class_type": "ImageScaleBy", "inputs": {"image": ["560", 0], "upscale_method": "lanczos", "scale_by": 2.0}},
+            "566": {"class_type": "FastFilmGrain", "inputs": {"images": ["564", 0], "grain_intensity": 0.015, "saturation_mix": 0.25, "batch_size": 1}},
+            "573": {"class_type": "easy clearCacheAll", "inputs": {"anything": ["566", 0]}},
+            "572": {"class_type": "easy cleanGpuUsed", "inputs": {"anything": ["573", 0]}},
+            "562": {"class_type": "VHS_GetImageCount", "inputs": {"images": ["565", 0]}},
+            "561": {"class_type": "RebatchImages", "inputs": {"images": ["572", 0], "batch_size": ["562", 0]}},
+            "574": {"class_type": "easy clearCacheAll", "inputs": {"anything": ["561", 0]}},
+            "575": {"class_type": "easy cleanGpuUsed", "inputs": {"anything": ["574", 0]}},
+            "547": {"class_type": "VHS_VideoCombine", "inputs": {"images": ["575", 0], "audio": ["123", 0], "frame_rate": 48, "loop_count": 0, "filename_prefix": "Svc/RefVid", "format": "video/h264-mp4", "pix_fmt": "yuv420p", "crf": 19, "save_metadata": False, "trim_to_audio": False, "pingpong": False, "save_output": True}},
+        }
+        ref_inputs = {
+            "clip": ["130", 0], "vae": ["121", 0], "audio_vae": ["122", 0],
+            "prompt": ["233", 0], "width": ["120", 0], "height": ["120", 1],
+            "length": length, "ref_image_size": "max",
+            "ref_image_0": ["114", 0],
+        }
+        for i, name in enumerate(ref_images_remote[1:9], start=1):
+            nid = str(200 + i)
+            payload[nid] = {"class_type": "LoadImage", "inputs": {"image": name}}
+            ref_inputs["ref_image_%d" % i] = [nid, 0]
+        payload["133"] = {"class_type": "AD_MiniMax_Ref2V", "inputs": ref_inputs}
+        res = self._post('/prompt', {"prompt": payload, "client_id": "comfysvc-vid"})
+        pid = res['prompt_id']
+        v = self.wait_output(pid, 'gifs')
         return v
