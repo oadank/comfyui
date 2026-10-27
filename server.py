@@ -2250,6 +2250,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return [_sub(v) for v in o]
                     return o
                 api = _sub(api)
+                # API 格式音乐模板不走 ui_to_api，产物前缀在这里统一
+                template_engine._unify_save_prefix(api, template_engine.auto_save_prefix(tpl))
             else:
                 result = template_engine.ui_to_api(ui, params=params, save_prefix=template_engine.auto_save_prefix(tpl))
                 api = result[0] if isinstance(result, tuple) else result
@@ -2332,6 +2334,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return [_sub(v) for v in o]
                     return o
                 api = _sub(api)
+                # API 格式音乐模板不走 ui_to_api，产物前缀在这里统一
+                template_engine._unify_save_prefix(api, template_engine.auto_save_prefix(tpl))
             else:
                 result = template_engine.ui_to_api(ui, params=params, save_prefix=template_engine.auto_save_prefix(tpl))
                 api = result[0] if isinstance(result, tuple) else result
@@ -2513,6 +2517,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return [_sub(v) for v in o]
                     return o
                 api = _sub(api)
+                # API 格式音乐模板不走 ui_to_api，产物前缀在这里统一
+                template_engine._unify_save_prefix(api, template_engine.auto_save_prefix(tpl))
             else:
                 result = template_engine.ui_to_api(ui, params={'prompt': str(text), 'lyrics': str(text),
                                                                'style': 'Pop, Happy, Upbeat'},
