@@ -395,6 +395,62 @@ def _apply_audio_duration(api, lyric_text, body=None, style_text=None):
                     _n['inputs'][_k] = int(mb.group(1))
     return api
 
+def _add_lora_knobs(params, body):
+    """[2026-10-28] Z-Image 三旋钮：把请求体里的 lora_fqwz / lora_nipp / lora_baipi
+    透传进模板注入参数。只认这三个键，缺省不传 = 用模板内置强度。
+
+    语义见 skills/comfyui-ops/references/zimage.md：
+      FQWZ 管细节量（甜点 0.65）、nipp 管五官立体（0.5）、白皮管漂白（默认 0，上限 0.3）
+    """
+    for _k in ('lora_fqwz', 'lora_nipp', 'lora_baipi'):
+        _v = body.get(_k)
+        if _v is not None:
+            try:
+                params[_k] = float(_v)
+            except (TypeError, ValueError):
+                pass
+    return params
+
+
+# [2026-10-28 老大令] z-image 架构高分辨率会**结构性崩坏**，不是模糊是重影/分身。
+# 实测（同词同 seed，逐张人工确认）：
+#   2048x1152 (2.36MP 16:9) ✅   2304x1296 (2.99MP 16:9) ✅
+#   2048x1536 (3.15MP 4:3)  ✅   1536x2048 (3.15MP 3:4)  ✅   2048x2048 (4.19MP 1:1) ✅
+#   2560x1440 (3.69MP 16:9) ❌ 3/3 右缘冒出第二个人影
+#   3840x2160 (8.29MP 16:9) ❌ 2/2 右 2/3 大面积模糊重影
+# 规律：宽幅（宽高比≥1.7）比方形/竖版更早崩，故宽幅另受单边 2304 约束。
+_ZIMG_SAFE_MP = 4.2        # 总像素上限（2048x2048=4.19MP 实测正常，必须放行）
+_ZIMG_WIDE_RATIO = 1.7     # 宽/高 达到此值算宽幅
+_ZIMG_WIDE_MAX_SIDE = 2304  # 宽幅单边上限
+
+
+def _clamp_zimage_size(w, h):
+    """z-image 超安全区时等比降到上限。返回 (w, h, warn或None)。
+    为什么降级而不是 400：上游 agent 拿到 400 会卡死重试，降级至少给一张能用的图。"""
+    try:
+        w, h = int(w), int(h)
+    except (TypeError, ValueError):
+        return w, h, None
+    if w <= 0 or h <= 0:
+        return w, h, None
+    mp = w * h / 1e6
+    ratio = max(w, h) / min(w, h)
+    cap_mp = _ZIMG_SAFE_MP
+    if ratio >= _ZIMG_WIDE_RATIO:
+        long_side, short_side = (w, h) if w >= h else (h, w)
+        wide_cap = _ZIMG_WIDE_MAX_SIDE * (_ZIMG_WIDE_MAX_SIDE / ratio) / 1e6
+        cap_mp = min(cap_mp, wide_cap)
+    if mp <= cap_mp:
+        return w, h, None
+    scale = (cap_mp / mp) ** 0.5
+    nw = max(64, int(w * scale) // 8 * 8)
+    nh = max(64, int(h * scale) // 8 * 8)
+    warn = (f'z-image 不支持 {w}x{h}（{mp:.1f}MP，实测该尺寸会出重影/分身），'
+            f'已自动降到 {nw}x{nh}（{nw*nh/1e6:.1f}MP）。需要更大尺寸请改用 qwen-image-2.1。')
+    print(f'[zimage-clamp] {w}x{h}({mp:.1f}MP) -> {nw}x{nh} ratio={ratio:.2f}', flush=True)
+    return nw, nh, warn
+
+
 def make_run_dir(kind='img'):
     """返回固定输出目录（图片 runs/img、视频 runs/video），不按日期分类"""
     sub = 'img' if kind == 'img' else ('audio' if kind == 'audio' else 'video')
@@ -1373,8 +1429,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 {'id': 'agnes-image-2.5-flash', 'object': 'model', 'owned_by': 'agnes'},
                 {'id': 'agnes-image-2.1-flash', 'object': 'model', 'owned_by': 'agnes'},
                 {'id': 'krea2-turbo', 'object': 'model', 'owned_by': 'local'},
+                {'id': 'krea2', 'object': 'model', 'owned_by': 'local'},
+                {'id': 'krea2-int8', 'object': 'model', 'owned_by': 'local'},
                 {'id': 'qwen-image-2.1', 'object': 'model', 'owned_by': 'local'},
                 {'id': 'qwen-image-2.1-edit', 'object': 'model', 'owned_by': 'local'},
+                {'id': 'krea2-quadview', 'object': 'model', 'owned_by': 'local'},
+                {'id': 'krea2-sheet', 'object': 'model', 'owned_by': 'local'},
                 {'id': 'krea2-caption', 'object': 'model', 'owned_by': 'local'},
                 {'id': 'z-image-caption', 'object': 'model', 'owned_by': 'local'},
                 {'id': 'z-image', 'object': 'model', 'owned_by': 'local'},
@@ -1386,6 +1446,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 {'id': 'agnes-video-2.5', 'object': 'model', 'owned_by': 'agnes'},
                 # Audio (via ComfyUI)
                 {'id': 'yue2-music', 'object': 'model', 'owned_by': 'local'},
+                {'id': 'yue2-cover', 'object': 'model', 'owned_by': 'local'},
                 {'id': 'stable-audio-3', 'object': 'model', 'owned_by': 'local'},
                 {'id': 'ace-step', 'object': 'model', 'owned_by': 'local'},
             ]})
@@ -2664,6 +2725,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             w, h = int(parts[0]), int(parts[1])
         except Exception:
             w, h = 1024, 1024
+        # [2026-10-28 老大令] z-image 超出安全区会出重影/分身 → 等比降级并带回 warning
+        zimg_warn = None
+        if model.startswith('z-image'):
+            w, h, zimg_warn = _clamp_zimage_size(w, h)
         seed = body.get('seed') or int(time.time() * 1000) % (10 ** 8)
         # [2026-10-01 Toonflow] 三类模板路由：文生图 / 图像编辑(img2img) / 反推重绘(caption_img2img)
         tpl_map = {
@@ -2680,12 +2745,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'qwen-image-edit': 'QW_image2.1-\u56fe\u50cf\u7f16\u8f91.json',
             'krea2-caption': 'Krea2 Turbo-\u53cd\u63a8\u6587\u751f\u56fe.json',
             'z-image-caption': 'Z-IMAGE-\u53cd\u63a8\u6587\u751f\u56fe.json',
+            # [2026-10-28 老大令] krea2 两个角色设定模板 = 图进多视图出，属编辑类（Krea2Edit 架构）
+            # 四视图：QuadView LoRA，输出 1536x1024 四视角 + 输入图拼接对比
+            'krea2-quadview': 'Krea2 int8-\u89d2\u8272\u8bbe\u5b9a\u56db\u89c6\u56fe.json',
+            'krea2-sheet': 'Krea2 int8-\u89d2\u8272\u8bbe\u5b9a\u96c6.json',
         }
         tpl_name = tpl_map.get(model, 'Krea2 Turbo-\u6587\u751f\u56fe.json')
         # 图生图/反推三类：必须带参考图 image(base64)，整体委托 _generate_with_template
         # （内部完成 ensure_xdn_ready、upload_to_xdn、LoadImage 注入、caption 空 prompt 服务端反推、runs 落盘），
         # 产物读回后仍以 OpenAI 兼容 b64_json 返回。尺寸由模板 ImageScaleToTotalPixels 跟随原图，忽略 size。
-        if model in ('qwen-image-2.1-edit', 'qwen-image-edit', 'krea2-caption', 'z-image-caption'):
+        if model in ('qwen-image-2.1-edit', 'qwen-image-edit', 'krea2-caption', 'z-image-caption',
+                     'krea2-quadview', 'krea2-sheet'):
             img_b64 = body.get('image') or ''
             if not img_b64:
                 for k in ('image[]', 'images', 'image[0]'):
@@ -2700,7 +2770,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if isinstance(img_b64, str) and img_b64.startswith('data:'):
                 img_b64 = img_b64.split(',', 1)[-1]  # data URI 兜底
             gbody = {'prompt': prompt, 'image': img_b64, 'seed': seed}
-            for k in ('denoise', 'steps', 'cfg'):
+            # [2026-10-28] 反推/图生图同样认 Z-Image 三旋钮，漏了这三个键就等于白传
+            for k in ('denoise', 'steps', 'cfg', 'lora_fqwz', 'lora_nipp', 'lora_baipi'):
                 if body.get(k) is not None:
                     gbody[k] = body.get(k)
             captured = []
@@ -2716,7 +2787,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if code == 200 and isinstance(data, dict) and data.get('ok') and data.get('file') and os.path.exists(data['file']):
                 with open(data['file'], 'rb') as fp:
                     b64 = base64.b64encode(fp.read()).decode()
-                self._send(200, {'created': int(time.time()), 'data': [{'b64_json': b64, 'revised_prompt': data.get('prompt', prompt)}]})
+                _r = {'created': int(time.time()), 'data': [{'b64_json': b64, 'revised_prompt': data.get('prompt', prompt)}]}
+                if zimg_warn:
+                    _r['warning'] = zimg_warn
+                self._send(200, _r)
             else:
                 err = data.get('error') if isinstance(data, dict) else str(data)
                 self._send(500, {'error': {'message': '\u751f\u56fe\u5931\u8d25: %s' % err}})
@@ -2726,6 +2800,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ui, path = template_engine.load_template(tpl_name)
             if ui:
                 params = {'prompt': prompt, 'width': w, 'height': h, 'seed': seed}
+                _add_lora_knobs(params, body)  # [2026-10-28] Z-Image 三旋钮
                 result = template_engine.ui_to_api(ui, params=params, save_prefix=template_engine.auto_save_prefix(tpl_name))
                 api = result[0] if isinstance(result, tuple) else result
                 if api:
@@ -2741,7 +2816,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         if file_path and os.path.exists(file_path):
                             with open(file_path, 'rb') as f:
                                 b64 = base64.b64encode(f.read()).decode()
-                            self._send(200, {'created': int(time.time()), 'data': [{'b64_json': b64, 'revised_prompt': prompt}]})
+                            _r = {'created': int(time.time()), 'data': [{'b64_json': b64, 'revised_prompt': prompt}]}
+                            if zimg_warn:
+                                _r['warning'] = zimg_warn
+                            self._send(200, _r)
                             return
             self._send(500, {'error': {'message': 'generation failed'}})
         except Exception as e:
@@ -3062,6 +3140,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                   'cfg': body.get('cfg'), 'denoise': body.get('denoise'),
                   'image': remote_img, 'duration': body.get('duration'),
                   'ratio': body.get('ratio')}
+        _add_lora_knobs(params, body)  # [2026-10-28] Z-Image 三旋钮
         if ff_names:  # 仅在有帧时注入（文生视频不传 frames）
             params['images'] = ff_names
         # 图生图/反推模板：尺寸由 ImageScaleToTotalPixels 自动匹配原图，不注入用户尺寸
