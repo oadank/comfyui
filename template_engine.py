@@ -21,12 +21,16 @@ _CONTROL_VALUES = {'fixed', 'randomize', 'increment', 'decrement'}
 # 需要注入"提示词"的节点类型（text 输入）
 _PROMPT_NODE_TYPES = ('CLIPTextEncode', 'CLIPTextEncodeFlux', 'CLIPTextEncodeSDXL',
                       'TextEncodeQwenImage21', 'TextEncodeQwenImageEdit', 'TextEncodeQwenImageEditPlus',
-                      'MiniMaxH3ImageToVideo')
+                      'MiniMaxH3ImageToVideo',
+                      # [2026-10-27] Krea2 图像编辑链：缺这条时网关传的 prompt 被静默丢弃，
+                      # 「角色设定四视图」只能永远跑模板存的那句四视图指令。
+                      'Krea2EditGroundedEncode')
 # [2026-09-22] 提示词输入名不是 text 的节点类型 -> 真实 widget 名
 _PROMPT_INPUT_NAME = {'TextEncodeQwenImage21': 'prompt',
                       'TextEncodeQwenImageEdit': 'prompt',
                       'TextEncodeQwenImageEditPlus': 'prompt',
-                      'MiniMaxH3ImageToVideo': 'prompt'}
+                      'MiniMaxH3ImageToVideo': 'prompt',
+                      'Krea2EditGroundedEncode': 'prompt'}
 # 尺寸注入节点
 _LATENT_NODE_TYPES = ('EmptyLatentImage', 'EmptySD3LatentImage', 'EmptyFluxLatentImage')
 # 图生图：图片输入节点
@@ -697,7 +701,9 @@ def _apply_params(api, by_id, params, oi, links=None):
     # 其次 text 链路来自 caption 节点（反推流正面）；否则取第一个提示词节点。
     # 反推模板的正面 CLIPTextEncode 的 text 原本来自被剔除的 ImageCaptionNode 链路，
     # 注入后即为反推结果/用户 prompt；负面是静态文本节点。
-    if prompt is not None and prompt_nodes:
+    # [2026-10-27] 空 prompt 一律不覆盖：模板自带的提示词就是它的默认行为
+    # （Krea2 编辑模板不填 prompt 时跑「四视图」原句，填了按填的编辑）。
+    if prompt is not None and str(prompt).strip() and prompt_nodes:
         def _reaches_caption(node, seen):
             if not node or node.get('id') in seen:
                 return False
@@ -840,6 +846,20 @@ def classify_template(ui_data, name=''):
         meta['kind'] = 'text2img'
         meta['output'] = 'image'
     return meta
+
+
+def template_default_prompt(ui_data):
+    """模板自带的提示词（第一个非空提示词节点的值）。用于「不传 prompt 也能跑」的模板，
+    如 Krea2 编辑模板存着四视图原句。拿不到就返回空串。"""
+    for n in (ui_data.get('nodes') or []):
+        if n.get('type') not in _PROMPT_NODE_TYPES:
+            continue
+        wv = n.get('widgets_values')
+        if isinstance(wv, list) and wv and isinstance(wv[0], str) and wv[0].strip():
+            return wv[0]
+        if isinstance(wv, str) and wv.strip():
+            return wv
+    return ''
 
 
 def load_template(name):

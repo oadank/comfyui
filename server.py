@@ -19,6 +19,207 @@ import config
 import template_engine
 from xdn_client import XDNStatus, ComfyUIGenerator
 
+# [2026-10-26] 产物扩展名 → 浏览器可直接预览的 Content-Type。
+# /view 用它修正上游的 octet-stream（否则一点就下载），/view 的本地兜底分支也复用它，
+# 所以提到模块级，别再写成函数内局部变量（异常分支里取不到）。
+_INLINE_CT = {
+    # 图片
+    'png': 'image/png', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg',
+    'webp': 'image/webp', 'gif': 'image/gif', 'bmp': 'image/bmp',
+    'avif': 'image/avif', 'svg': 'image/svg+xml',
+    # 音乐 / 音频
+    'flac': 'audio/flac', 'mp3': 'audio/mpeg', 'wav': 'audio/wav',
+    'ogg': 'audio/ogg', 'm4a': 'audio/mp4', 'aac': 'audio/aac',
+    # 视频
+    'mp4': 'video/mp4', 'webm': 'video/webm',
+    'mov': 'video/quicktime', 'mkv': 'video/x-matroska',
+}
+
+# [2026-10-26] /preview 网页预览页模板。用占位符 replace 拼装（不用 % 格式化）：
+# 页面里 CSS/JS 的百分号极多，走 % 拼接要逐个写 %%，改一次页面就踩一次坑。
+# 占位符：{{TITLE}} {{PLAYER}} {{HINT}} {{NAME}} {{KIND}} {{DL}}
+_PREVIEW_HTML = r'''<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{TITLE}}</title><style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:#0f1115;color:#e8eaed;
+font:14px/1.6 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+.wrap{min-height:100vh;display:flex;flex-direction:column;align-items:center;
+justify-content:center;padding:24px 16px 40px}
+.card{max-width:min(1200px,96vw);width:100%;background:#171a21;border:1px solid #262b36;
+border-radius:14px;padding:16px;box-shadow:0 8px 32px rgba(0,0,0,.45)}
+.stage{display:flex;align-items:center;justify-content:center;min-height:200px}
+.stage img,.stage video{max-width:100%;max-height:78vh;border-radius:10px;display:block}
+.stage audio{width:min(620px,100%)}
+.zoomable{cursor:zoom-in;transition:filter .15s ease,transform .15s ease}
+.zoomable:hover{filter:brightness(1.07)}
+.hint{margin-top:10px;text-align:center;color:#7f8899;font-size:12px;letter-spacing:.2px}
+.meta{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:14px;
+padding-top:14px;border-top:1px solid #262b36}
+.name{flex:1 1 240px;word-break:break-all;font-weight:600;color:#fff}
+.tag{background:#202634;color:#8ab4f8;border-radius:999px;padding:2px 10px;font-size:12px}
+.btn{display:inline-block;text-decoration:none;background:#1a73e8;color:#fff;
+padding:8px 16px;border-radius:8px;font-weight:600}
+.btn:hover{background:#1765cc}
+.unknown{color:#f0a04b}
+/* ── 放大层 ── */
+#ov{position:fixed;inset:0;z-index:9999;display:none;background:rgba(6,8,12,.95);
+overflow:hidden;touch-action:none}
+#ov.on{display:block}
+#ovStage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+overflow:hidden;cursor:zoom-out}
+#ovImg{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+transform-origin:center center;max-width:none;max-height:none;border-radius:6px;
+box-shadow:0 20px 64px rgba(0,0,0,.7);cursor:grab;user-select:none;
+-webkit-user-drag:none;will-change:transform}
+#ovImg.dragging{cursor:grabbing}
+#ovClose{position:absolute;top:16px;right:18px;width:40px;height:40px;border:none;
+border-radius:50%;background:rgba(255,255,255,.16);color:#fff;font-size:22px;
+line-height:1;cursor:pointer;z-index:2}
+#ovClose:hover{background:rgba(255,255,255,.3)}
+#ovBar{position:absolute;left:0;right:0;bottom:0;display:flex;gap:8px;align-items:center;
+justify-content:center;flex-wrap:wrap;padding:14px 12px;
+background:linear-gradient(transparent,rgba(0,0,0,.72));color:#cfd5e2;font-size:13px}
+#ovBar button{background:rgba(255,255,255,.14);color:#fff;border:none;border-radius:8px;
+padding:6px 12px;font-size:14px;cursor:pointer}
+#ovBar button:hover{background:rgba(255,255,255,.26)}
+.pct{min-width:56px;text-align:center;font-variant-numeric:tabular-nums;color:#fff}
+.tip{opacity:.6}
+@media (max-width:620px){.hint{display:none}.tip{display:none}}
+</style></head><body>
+<div class="wrap"><div class="card">
+<div class="stage">{{PLAYER}}</div>
+<div class="hint">{{HINT}}</div>
+<div class="meta"><span class="name">{{NAME}}</span>
+<span class="tag">{{KIND}}</span>
+<a class="btn" href="{{DL}}">下载原文件</a></div>
+</div></div>
+<div id="ov" role="dialog" aria-label="放大预览">
+<div id="ovStage"><img id="ovImg" alt=""></div>
+<button id="ovClose" aria-label="关闭" title="关闭（Esc）">&times;</button>
+<div id="ovBar">
+<button id="ovOut" title="缩小">&minus;</button>
+<span class="pct" id="ovPct">100%</span>
+<button id="ovIn" title="放大">+</button>
+<button id="ovFit" title="恢复适应窗口">适应</button>
+<button id="ovReal" title="按原始像素显示">1:1</button>
+<span class="tip">滚轮缩放 · 拖动平移 · 双击复位 · Esc 关闭</span>
+</div></div>
+<script>
+(function(){
+  var pv=document.getElementById('pvImg');
+  if(!pv) return;
+  var ov=document.getElementById('ov'), st=document.getElementById('ovStage'),
+      oi=document.getElementById('ovImg'), pct=document.getElementById('ovPct');
+  var s=1, tx=0, ty=0, fitK=1, opened=false;
+  function apply(){
+    oi.style.transform='translate(-50%,-50%) translate('+tx+'px,'+ty+'px) scale('+s+')';
+    pct.textContent=Math.round(s*100)+'%';   /* 100% = 适应窗口；点「1:1」才会跳到原始像素倍数 */
+  }
+  /* 等比适应视口；fitK = 显示尺寸/原始像素，用来让「1:1」按钮和百分比是真实像素口径 */
+  function fit(){
+    var nw=oi.naturalWidth||1, nh=oi.naturalHeight||1;
+    var vw=window.innerWidth*0.94, vh=(window.innerHeight-110)*0.94;
+    var k=Math.min(vw/nw, vh/nh, 1);
+    fitK=k;
+    oi.style.width=Math.round(nw*k)+'px';
+    oi.style.height=Math.round(nh*k)+'px';
+    s=1; tx=0; ty=0; apply();
+  }
+  function zoomAt(ns, cx, cy){
+    ns=Math.min(10, Math.max(0.1, ns));
+    var r=st.getBoundingClientRect();
+    var mx=(cx===undefined? r.left+r.width/2 : cx)-r.left-r.width/2;
+    var my=(cy===undefined? r.top+r.height/2 : cy)-r.top-r.height/2;
+    var k=ns/s;
+    tx=mx*(1-k)+tx*k;
+    ty=my*(1-k)+ty*k;
+    s=ns; apply();
+  }
+  function open(){
+    if(opened) return;
+    opened=true;
+    oi.src=pv.currentSrc||pv.src;
+    ov.classList.add('on');
+    document.body.style.overflow='hidden';
+    if(oi.complete && oi.naturalWidth>0) fit(); else oi.onload=fit;
+  }
+  function close(){
+    opened=false;
+    ov.classList.remove('on');
+    document.body.style.overflow='';
+  }
+  pv.addEventListener('click', open);
+  document.getElementById('ovClose').addEventListener('click', close);
+  st.addEventListener('click', function(e){
+    if(e.target===ov||e.target===st) close();   /* 点黑边收回；点图本身不关（防拖动误触） */
+  });
+  document.addEventListener('keydown', function(e){
+    if(!opened) return;
+    if(e.key==='Escape'){ close(); return; }
+    if(e.key==='+'||e.key==='='){ zoomAt(s*1.25); }
+    if(e.key==='-'||e.key==='_'){ zoomAt(s/1.25); }
+    if(e.key==='0'){ s=1;tx=0;ty=0;apply(); }
+  });
+  /* 滚轮：以鼠标位置为锚点缩放（鼠标下的那个像素不动） */
+  st.addEventListener('wheel', function(e){
+    if(!opened) return;
+    e.preventDefault();
+    zoomAt(e.deltaY<0 ? s*1.18 : s/1.18, e.clientX, e.clientY);
+  }, {passive:false});
+  /* 拖动平移（pointer 统一鼠标/触摸/笔） */
+  var dragging=false, lx=0, ly=0, moved=false;
+  oi.addEventListener('pointerdown', function(e){
+    if(!opened) return;
+    dragging=true; moved=false; lx=e.clientX; ly=e.clientY;
+    oi.classList.add('dragging');
+    try{ oi.setPointerCapture(e.pointerId); }catch(_){}
+  });
+  oi.addEventListener('pointermove', function(e){
+    if(!dragging) return;
+    var dx=e.clientX-lx, dy=e.clientY-ly;
+    if(Math.abs(dx)+Math.abs(dy)>2) moved=true;
+    tx+=dx; ty+=dy; lx=e.clientX; ly=e.clientY;
+    apply();
+  });
+  function endDrag(){ if(!dragging) return; dragging=false; oi.classList.remove('dragging'); }
+  oi.addEventListener('pointerup', endDrag);
+  oi.addEventListener('pointercancel', endDrag);
+  /* 双击：放大↔复位 */
+  oi.addEventListener('dblclick', function(e){
+    e.preventDefault();
+    if(s>1.02){ s=1;tx=0;ty=0;apply(); } else { zoomAt(2.2, e.clientX, e.clientY); }
+  });
+  /* 双指捏合（手机走 tailscale 也能用） */
+  var pd=0, ps=1;
+  function dist(t){ var dx=t[0].clientX-t[1].clientX, dy=t[0].clientY-t[1].clientY;
+    return Math.sqrt(dx*dx+dy*dy); }
+  st.addEventListener('touchstart', function(e){
+    if(e.touches.length===2){ pd=dist(e.touches); ps=s; dragging=false;
+      oi.classList.remove('dragging'); }
+  }, {passive:true});
+  st.addEventListener('touchmove', function(e){
+    if(e.touches.length===2 && pd>0){
+      e.preventDefault();
+      var cx=(e.touches[0].clientX+e.touches[1].clientX)/2;
+      var cy=(e.touches[0].clientY+e.touches[1].clientY)/2;
+      zoomAt(ps*dist(e.touches)/pd, cx, cy);
+    }
+  }, {passive:false});
+  st.addEventListener('touchend', function(e){
+    if(e.touches.length<2) pd=0;
+  }, {passive:true});
+  document.getElementById('ovIn').addEventListener('click', function(){ zoomAt(s*1.25); });
+  document.getElementById('ovOut').addEventListener('click', function(){ zoomAt(s/1.25); });
+  document.getElementById('ovFit').addEventListener('click', function(){ s=1;tx=0;ty=0;apply(); });
+  document.getElementById('ovReal').addEventListener('click', function(){ zoomAt(1/fitK); });
+  window.addEventListener('resize', function(){
+    if(opened && s<1.02){ fit(); }
+  });
+})();
+</script>
+</body></html>'''
+
 # 全局
 status = XDNStatus()
 generator = ComfyUIGenerator(status)
@@ -116,52 +317,72 @@ def _ensure_ace_sections(lyric_text):
     return '\n'.join(out)
 
 def _apply_audio_duration(api, lyric_text, body=None, style_text=None):
-    """[2026-10-05] 音频时长策略（助手定案，估算切尾教训后）：
-    - AR 音乐模型（YuE2/MiniMax，支持 EOS 提前结束）：不估算，max_duration 放宽 240s 保险，唱完自停；
-    - 固定长度模型（StableAudio3/ACE，无 EOS）：按 3字/秒+8s 估 seconds/duration；
-    - body.duration/seconds 显式指定优先。只覆盖非连线的时长输入。"""
+    """[2026-10-27 老大令] 出歌一律按「唱完整首」算时长，禁止出短歌。
+
+    旧策略（2026-10-05）三个坑，全部废弃：
+    1) 按 3字/秒 估算且封顶 150s —— 中速人声实际 2~2.5 字/秒，长歌词必然被截在半句；
+    2) AR 模型（YuE2）虽走 EOS，却把估算值也算进 max_duration，保险给 240s，长歌被硬顶；
+    3) body.duration 显式值优先 —— 派工单里随手写个"60秒"就把整首歌砍成小样。
+
+    新策略：
+    - AR 模型（YuE2，EOS 自停）：**不写秒数**，只把 max_duration 抬到 600s 当保险，唱完自停；
+    - 定长模型（ACE-Step / StableAudio3，无 EOS）：按实测拟合 34.8 + 0.96×字数（再 ×1.05 余量）算足，上限 480s；
+    - 带歌词的歌：body.duration 只能往上抬（取 max），不许把歌砍短；纯音乐/BGM 才尊重显式值。
+    """
     import re as _re2
-    sec = 0.0
+    nodes = [n for n in (api.values() if isinstance(api, dict) else []) if isinstance(n, dict)]
+    is_ar = any(isinstance(n.get('inputs'), dict) and 'max_duration' in n['inputs'] for n in nodes) \
+        or any(str(n.get('class_type', '')).startswith('YuE2') for n in nodes)
+    _is_ace = any(str(n.get('class_type', '')).startswith('EmptyAceStep') for n in nodes)
+    # 有效歌词字数（去掉 [Verse]/[Chorus] 这类段落标签和空白）
+    _plain = _re2.sub(r'\[[^\]]{1,20}\]|\s', '', str(lyric_text or ''))
+    chars = len(_plain)
+    has_vocal = chars > 0
+    # [2026-10-27 实测校准] 旧公式「3 字/秒」是快歌速率，慢板差 3 倍。
+    # 两样本精确拟合（47 字→79.96s、148 字→176.96s）：时长 ≈ 34.8 + 0.96 × 字数，
+    # 这里再乘 1.05 留 5% 余量（定长模型宁可多几秒静音，也不许把歌截断）。
+    need = (round((34.8 + 0.96 * chars) * 1.05)) if has_vocal else 0.0
+    explicit = 0.0
     if body:
         try:
-            sec = float(body.get('duration') or body.get('seconds') or 0)
+            explicit = float(body.get('duration') or body.get('seconds') or 0)
         except (TypeError, ValueError):
-            sec = 0.0
-    if sec <= 0:
-        chars = len(_re2.sub(r'\s', '', str(lyric_text or '')))
-        # 固定长度类（StableAudio3/ACE 无 EOS，估算即时长）：3字/秒+8s 尾奏
-        sec = float(min(150, max(30, round(chars / 3) + 8)))
-    # [2026-10-05 助手质疑硬编码30s后修正] ACE-Step latent 定长渲染，完整歌 30s 装不下
-    # （XDN 能跑单用 120s）——ACE 下限抬到 60s
-    try:
-        _is_ace = any(isinstance(n, dict) and str(n.get('class_type', '')).startswith('EmptyAceStep')
-                      for n in (api.values() if isinstance(api, dict) else []))
-    except Exception:
-        _is_ace = False
-    if _is_ace and sec < 60:
-        sec = 60.0
-    # [2026-10-05 助手定案] AR 音乐模型（YuE2/MiniMax）不估算：节点支持提前结束（EOS），
-    # max_duration 一律放宽到 240s 保险，唱完自停、按实际长度落盘；
-    # 显式 duration 超过 180 时再抬（夹 360，节点上限 900 但 360 足够且防不 EOS 空烧）
-    cap = float(min(360, max(240, sec + 60)))
-    for _n in (api.values() if isinstance(api, dict) else []):
-        if isinstance(_n, dict) and isinstance(_n.get('inputs'), dict):
-            for _k, _v in _n['inputs'].items():
-                if _v is None or isinstance(_v, list):
-                    continue
-                if _k in ('seconds', 'duration'):
-                    _n['inputs'][_k] = float(sec)
-                elif _k == 'max_duration':
-                    _n['inputs'][_k] = cap
-                elif _k == 'language' and str(_v).lower() in ('en', 'english') \
-                        and any('\u4e00' <= c <= '\u9fff' for c in str(lyric_text or '')):
-                    # [2026-10-05] ACE-Step 模板 language=en 写死：中文歌词自动切 zh
-                    _n['inputs'][_k] = 'zh'
-                elif _k == 'bpm' and style_text:
-                    # [2026-10-05] 风格句里写「95 BPM」自动提取节拍（ACE-Step 用）
-                    mb = _re2.search(r'(\d{2,3})\s*(?:bpm|BPM|节拍)', str(style_text))
-                    if mb:
-                        _n['inputs'][_k] = int(mb.group(1))
+            explicit = 0.0
+    _AR_MAX, _FIXED_MAX = 600.0, 480.0
+    if is_ar:
+        # 只算保险上限，不写死秒数（YuE2 的 seconds 是 max_duration 连线，写死=硬限时）
+        sec = max(explicit, need, 60.0)
+        cap = float(min(_AR_MAX, max(300.0, sec + 60)))
+    else:
+        if explicit > 0 and not has_vocal:
+            sec = explicit                    # 纯音乐/BGM 尊重显式时长
+        else:
+            sec = max(need, explicit, 60.0 if _is_ace else 30.0)
+        sec = float(min(_FIXED_MAX, sec))
+        cap = float(min(_AR_MAX, max(sec + 60, 300.0)))   # 模板若同时带 max_duration 也一并抬
+    print('[audio/duration] ar=%s ace=%s chars=%d vocal=%s explicit=%.0f -> sec=%.0f cap=%.0f'
+          % (is_ar, _is_ace, chars, has_vocal, explicit, sec, cap), flush=True)
+    for _n in nodes:
+        if not isinstance(_n.get('inputs'), dict):
+            continue
+        for _k, _v in _n['inputs'].items():
+            if _v is None or isinstance(_v, list):
+                continue
+            if _k in ('seconds', 'duration'):
+                # AR 模型不写秒数（否则等于硬限时，长歌半句断）
+                if not is_ar:
+                    _n['inputs'][_k] = sec
+            elif _k == 'max_duration':
+                _n['inputs'][_k] = cap
+            elif _k == 'language' and str(_v).lower() in ('en', 'english') \
+                    and any('\u4e00' <= c <= '\u9fff' for c in str(lyric_text or '')):
+                # [2026-10-05] ACE-Step 模板 language=en 写死：中文歌词自动切 zh
+                _n['inputs'][_k] = 'zh'
+            elif _k == 'bpm' and style_text:
+                # [2026-10-05] 风格句里写「95 BPM」自动提取节拍（ACE-Step 用）
+                mb = _re2.search(r'(\d{2,3})\s*(?:bpm|BPM|节拍)', str(style_text))
+                if mb:
+                    _n['inputs'][_k] = int(mb.group(1))
     return api
 
 def make_run_dir(kind='img'):
@@ -172,10 +393,12 @@ def make_run_dir(kind='img'):
     return d
 
 def cleanup_runs():
-    """清理策略 [2026-08-15 改]：
+    """清理策略 [2026-10-26 改，老大定 3 天]：
     - 任务历史引用的文件永不清理（预览不破损）；
     - 文件已缺失的任务记录移除（避免历史显示破损图标）；
-    - 未被任何任务引用的孤儿文件超过 RUN_TTL_SECONDS 才删除（防垃圾）。"""
+    - runs/ 全树递归扫描（含 img/openai、audio 子目录与历史遗留目录），
+      未被任何任务引用的孤儿文件超过 RUN_TTL_SECONDS（3 天）删除；
+    - tasks.json / prompt_hist.json 白名单永不删；清完回收空目录。"""
     now = time.time()
     global TASKS
     keep = set()
@@ -193,17 +416,24 @@ def cleanup_runs():
     if len(valid) != len(TASKS):
         TASKS = valid
         _save_tasks()
-    for sub in ('img', 'video'):
-        d = os.path.join(config.RUNS_DIR, sub)
-        if not os.path.isdir(d):
-            continue
-        for name in os.listdir(d):
-            p = os.path.join(d, name)
+    root = config.RUNS_DIR
+    protect = {'tasks.json', 'prompt_hist.json', 'xdn_alias.json'}
+    for dp, _dns, fns in os.walk(root):
+        for name in fns:
+            if name in protect:
+                continue
+            p = os.path.join(dp, name)
             try:
                 if os.path.isfile(p) and os.path.normpath(p) not in keep \
                         and now - os.path.getmtime(p) > config.RUN_TTL_SECONDS:
                     os.remove(p)
                     print(f'[cleanup] 删除孤儿文件: {p}', flush=True)
+            except Exception:
+                pass
+    for dp, _dns, _fns in os.walk(root, topdown=False):
+        if dp != root and not os.listdir(dp):
+            try:
+                os.rmdir(dp)
             except Exception:
                 pass
 
@@ -213,21 +443,129 @@ def cleanup_loop():
             cleanup_runs()
         except Exception as e:
             print(f'[cleanup] 错误: {e}', flush=True)
+        # 🔴 不清理上游 ComfyUI 的 output/temp：老大 2026-10-26 明确要求保留，
+        #    他要在 ComfyUI 原生界面里翻看历史产物。
         time.sleep(3600)  # 每小时清一次
 
-def add_task(ttype, prompt, task_id, file, ok=True, error='', tpl=''):
+# ---------- 产物规格探测（真实宽高 / 时长）----------
+# [2026-10-27] 老大第一次点评就要求：iss 里必须写清图片分辨率、视频分辨率+时长。
+# 之前 /generate 只回文件名，agent 想写也没数据、只能瞎猜 → 帖子信息永远不全。
+# 这里落盘后真读一次规格，跟着响应和任务历史一起回出去。
+_FFPROBE = None
+_MEDIA_META = {}  # path -> ((mtime, size), meta) 缓存，避免重复探测同一个文件
+
+
+def _ffprobe_bin():
+    """找 ffprobe：先 PATH，再常见安装位置（nssm 服务的 PATH 和登录会话不一定一致）。"""
+    global _FFPROBE
+    if _FFPROBE is not None:
+        return _FFPROBE or None
+    _FFPROBE = shutil.which('ffprobe') or ''
+    if not _FFPROBE:
+        for _c in (r'C:\Users\oadan\AppData\Local\Microsoft\WinGet\Links\ffprobe.exe',
+                   r'C:\ffmpeg\bin\ffprobe.exe',
+                   r'C:\Program Files\ffmpeg\bin\ffprobe.exe'):
+            if os.path.exists(_c):
+                _FFPROBE = _c
+                break
+    return _FFPROBE or None
+
+
+def _png_size(path):
+    """不依赖外部程序兜底读 PNG 宽高（ffprobe 缺失时仍能出分辨率）。"""
+    try:
+        with open(path, 'rb') as f:
+            h = f.read(33)
+        if h[:8] == b'\x89PNG\r\n\x1a\n' and h[12:16] == b'IHDR':
+            import struct
+            w, ht = struct.unpack('>II', h[16:24])
+            return int(w), int(ht)
+    except Exception:
+        pass
+    return None
+
+
+def probe_media(path):
+    """读产物真实规格，返回 {'width','height','duration'}（拿不到的键不出现）。
+    图片/视频给宽高+时长，音乐给时长。失败返回空 dict，绝不影响主流程。"""
+    if not path or not os.path.exists(path):
+        return {}
+    key = None
+    try:
+        st = os.stat(path)
+        key = (st.st_mtime, st.st_size)
+        hit = _MEDIA_META.get(path)
+        if hit and hit[0] == key:
+            return hit[1]
+    except Exception:
+        key = None
+    meta = {}
+    exe = _ffprobe_bin()
+    if exe:
+        try:
+            r = subprocess.run([exe, '-v', 'error',
+                                '-show_entries', 'stream=width,height,duration',
+                                '-show_entries', 'format=duration',
+                                '-of', 'json', path],
+                               capture_output=True, text=True, timeout=25)
+            d = json.loads(r.stdout or '{}') or {}
+            for s in (d.get('streams') or []):
+                if s.get('width') and s.get('height'):
+                    meta['width'] = int(s['width'])
+                    meta['height'] = int(s['height'])
+                    break
+            dur = None
+            for s in (d.get('streams') or []):
+                if s.get('duration'):
+                    try:
+                        dur = float(s['duration'])
+                        break
+                    except Exception:
+                        pass
+            if dur is None:
+                try:
+                    dur = float((d.get('format') or {}).get('duration') or 0) or None
+                except Exception:
+                    dur = None
+            if dur and dur > 0:
+                meta['duration'] = round(dur, 2)
+        except Exception as e:
+            print(f'[probe] ffprobe 失败 {os.path.basename(path)}: {e}', flush=True)
+    if not meta.get('width'):
+        sz = _png_size(path)
+        if sz:
+            meta['width'], meta['height'] = sz
+    if key:
+        _MEDIA_META[path] = (key, meta)
+    return meta
+
+
+def add_task(ttype, prompt, task_id, file, ok=True, error='', tpl='', xdn_file=''):
     """记录任务到历史（磁盘持久化 runs/tasks.json，重启不丢失；最多 15 条，新顶旧）
-    tpl: 模板文件名（前端靠这个显示工作流名，不依赖产物文件名）"""
-    global TASKS
+    tpl: 模板文件名（前端靠这个显示工作流名，不依赖产物文件名）
+    width/height/duration: 产物真实规格（probe_media 读出，前端和 agent 都要用）
+    xdn_file: 上游原始文件名。音频落盘会重命名成 mu_/vd_<hex>，但对外交付的链接
+              历史上一直用上游原名（如 YuE2_00002.flac）→ 上游一离线 /view 就 404。
+              记下来让 /view 能按上游名反查本机文件（2026-10-27 老大报「音乐无法播放」）"""
+    global TASKS, XDN_ALIAS
+    _meta = probe_media(file) if (ok and file) else {}
     TASKS.insert(0, {
         'id': f'{int(time.time()*1000)}-{task_id}',
         'type': ttype, 'prompt': prompt[:200], 'task_id': task_id,
         'file': file, 'ts': time.strftime('%H:%M:%S'), 'ok': ok, 'error': error,
-        'tpl': tpl,
+        'tpl': tpl, 'xdn_file': xdn_file or '',
+        'width': _meta.get('width'), 'height': _meta.get('height'),
+        'duration': _meta.get('duration'),
     })
     if len(TASKS) > MAX_TASKS:
         TASKS = TASKS[:MAX_TASKS]
     _save_tasks()
+    # 上游原名持久映射（不受 15 条窗口限制，历史交付链接长期可开）
+    if xdn_file and file:
+        _base = os.path.basename(file)
+        if XDN_ALIAS.get(xdn_file) != _base:
+            XDN_ALIAS[xdn_file] = _base
+            _save_xdn_alias()
 
 
 def _save_tasks():
@@ -238,6 +576,52 @@ def _save_tasks():
             json.dump(TASKS, f, ensure_ascii=False)
     except Exception as e:
         print(f'[tasks] 保存失败: {e}', flush=True)
+
+
+# ── 上游原名 → 本机文件名 的持久索引（2026-10-27 老大报「音乐无法播放」）──
+# 音频落盘重命名成 mu_/vd_<hex>，但对外交付链接一直用上游原名（YuE2_00002.flac）。
+# tasks.json 只留 MAX_TASKS(15) 条，老任务被挤掉后 /view 就反查不到了 → 链接必断。
+# 这份索引不跟任务滚动清理，只存「名字映射」，不存任何文件副本。
+XDN_ALIAS_FILE = os.path.join(config.RUNS_DIR, 'xdn_alias.json')
+XDN_ALIAS = {}
+
+
+def _load_xdn_alias():
+    global XDN_ALIAS
+    try:
+        if os.path.exists(XDN_ALIAS_FILE):
+            with open(XDN_ALIAS_FILE, encoding='utf-8') as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                XDN_ALIAS = d
+                print(f'[xdn_alias] 已加载 {len(d)} 条上游名映射', flush=True)
+    except Exception as e:
+        print(f'[xdn_alias] 加载失败: {e}', flush=True)
+    # 从任务历史补种（索引首次创建 / 上次异常退出时，历史条目的映射不能丢）
+    try:
+        n = 0
+        for t in TASKS:
+            xf = t.get('xdn_file') or ''
+            lf = t.get('file') or ''
+            if xf and lf and xf not in XDN_ALIAS:
+                XDN_ALIAS[xf] = os.path.basename(lf)
+                n += 1
+        if n:
+            _save_xdn_alias()
+            print(f'[xdn_alias] 从任务历史补种 {n} 条', flush=True)
+    except Exception as e:
+        print(f'[xdn_alias] 补种失败: {e}', flush=True)
+
+
+def _save_xdn_alias():
+    try:
+        os.makedirs(config.RUNS_DIR, exist_ok=True)
+        tmp = XDN_ALIAS_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(XDN_ALIAS, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, XDN_ALIAS_FILE)
+    except Exception as e:
+        print(f'[xdn_alias] 保存失败: {e}', flush=True)
 
 
 def _load_tasks():
@@ -252,6 +636,223 @@ def _load_tasks():
                     TASKS = loaded[:MAX_TASKS]
     except Exception as e:
         print(f'[tasks] 加载失败: {e}', flush=True)
+
+
+# ── 出歌任务台账：按 prompt_id 查结果（2026-10-27 老大令）──
+# /v1/audio/generations 是异步接口，旧版只回 prompt_id，agent 不知道去哪查结果，
+# 只能重复提交 → OAD-159 同一首跑 3 遍。这里给每个 pid 建台账：
+#   GET /v1/audio/generations/{pid} 直接回 status / 文件名 / 规格 / 预览链接。
+# 台账持久化（重启后老 pid 仍可查），只留最近 300 条，不存文件副本。
+AUDIO_JOBS = {}
+AUDIO_JOBS_FILE = os.path.join(config.RUNS_DIR, 'audio_jobs.json')
+_AUDIO_LOCK = threading.Lock()
+AUDIO_JOBS_MAX = 300
+
+
+def _load_audio_jobs():
+    global AUDIO_JOBS
+    try:
+        if os.path.exists(AUDIO_JOBS_FILE):
+            with open(AUDIO_JOBS_FILE, encoding='utf-8') as f:
+                d = json.load(f)
+            if isinstance(d, dict):
+                for k, v in d.items():
+                    if isinstance(v, dict):
+                        v.pop('_finalizing', None)
+                        v.setdefault('status', 'unknown')
+                        AUDIO_JOBS[k] = v
+                print(f'[audio_jobs] 已加载 {len(AUDIO_JOBS)} 条', flush=True)
+    except Exception as e:
+        print(f'[audio_jobs] 加载失败: {e}', flush=True)
+
+
+def _save_audio_jobs():
+    global AUDIO_JOBS
+    try:
+        with _AUDIO_LOCK:
+            items = sorted(AUDIO_JOBS.items(), key=lambda kv: kv[1].get('created') or 0,
+                           reverse=True)[:AUDIO_JOBS_MAX]
+            dump = {k: {a: b for a, b in v.items() if not a.startswith('_')} for k, v in items}
+            AUDIO_JOBS = dict(items)
+        tmp = AUDIO_JOBS_FILE + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(dump, f, ensure_ascii=False)
+        os.replace(tmp, AUDIO_JOBS_FILE)
+    except Exception as e:
+        print(f'[audio_jobs] 保存失败: {e}', flush=True)
+
+
+def _audio_job_new(pid, text='', tpl='', model=''):
+    with _AUDIO_LOCK:
+        job = AUDIO_JOBS.get(pid) or {}
+        job.update({'pid': pid, 'status': job.get('status') or 'processing',
+                    'created': job.get('created') or time.time(),
+                    'text': job.get('text') or str(text)[:100],
+                    'template': job.get('template') or tpl,
+                    'model': job.get('model') or model})
+        AUDIO_JOBS[pid] = job
+    _save_audio_jobs()
+    return job
+
+
+def _audio_job_update(pid, **kw):
+    with _AUDIO_LOCK:
+        job = AUDIO_JOBS.get(pid) or {'pid': pid, 'created': time.time()}
+        job.update(kw)
+        AUDIO_JOBS[pid] = job
+    _save_audio_jobs()
+    return job
+
+
+def _audio_job_public(pid, job=None):
+    """GET /v1/audio/generations/{pid} 的响应体：扁平、字段固定，agent 好照抄。"""
+    if job is None:
+        with _AUDIO_LOCK:
+            job = dict(AUDIO_JOBS.get(pid) or {})
+    else:
+        job = dict(job)
+    job.pop('_finalizing', None)
+    st = job.get('status') or 'unknown'
+    out = {'ok': True, 'id': pid, 'object': 'audio', 'status': st,
+           'model': job.get('model') or '', 'template': job.get('template') or '',
+           'created': job.get('created'),
+           'elapsed': round(time.time() - job['created'], 1) if job.get('created') else None}
+    if st not in ('succeeded', 'failed'):
+        out['stage'] = job.get('stage') or ('running' if st == 'processing' else st)
+        out['note'] = '还在生成，20~30 秒后再查一次这个地址；不要重复提交同一首歌'
+    if job.get('file'):
+        fn = job['file']
+        out.update({
+            'filename': fn,
+            'url': f'https://lecoo.tailb5f10f.ts.net:8090/preview?filename={fn}&subfolder=audio&type=output',
+            'url_local': f'http://127.0.0.1:8090/preview?filename={fn}&subfolder=audio&type=output',
+            'local_path': job.get('local') or '',
+            'xdn_file': job.get('xdn_file') or '',
+            'duration': job.get('duration'),
+            'size_bytes': job.get('size_bytes'),
+        })
+    if job.get('error'):
+        out['error'] = job['error']
+    return out
+
+
+def _find_audio_output(outputs):
+    """从 ComfyUI history.outputs 里挑第一个音频产物 {filename, subfolder, type}"""
+    for node_out in (outputs or {}).values():
+        if not isinstance(node_out, dict):
+            continue
+        for key in ('audio', 'audios'):
+            arr = node_out.get(key)
+            if isinstance(arr, list) and arr and isinstance(arr[0], dict):
+                if arr[0].get('filename'):
+                    return arr[0]
+    return None
+
+
+def _finalize_audio(pid, found, text='', tpl=''):
+    """把上游产物下载成本机一份（幂等：同一 pid 只落盘一次），返回台账条目。
+
+    _record_audio_async 的后台线程和 /v1/audio/generations/{pid} 轮询都会调这里，
+    用 _finalizing 标记防止两边同时下载出两份文件（2026-10-26 去重教训）。
+    """
+    with _AUDIO_LOCK:
+        job = AUDIO_JOBS.get(pid) or {'pid': pid, 'created': time.time()}
+        if job.get('file'):
+            return dict(job)
+        if job.get('_finalizing'):
+            return dict(job)
+        job['_finalizing'] = True
+        job.setdefault('status', 'processing')
+        job['text'] = job.get('text') or str(text)[:100]
+        job['template'] = job.get('template') or tpl
+        AUDIO_JOBS[pid] = job
+    try:
+        q = urllib.parse.urlencode({'filename': found['filename'],
+                                    'subfolder': found.get('subfolder', ''),
+                                    'type': found.get('type', 'output')})
+        with urllib.request.urlopen(f'{config.COMFY_URL}/view?{q}', timeout=600) as r2:
+            data = r2.read()
+        ext = found['filename'].rsplit('.', 1)[-1].lower()
+        fname = 'mu_%s.%s' % (uuid.uuid4().hex[:10],
+                              ext if ext in ('mp3', 'wav', 'flac', 'ogg', 'm4a') else 'mp3')
+        local = os.path.join(make_run_dir('audio'), fname)
+        with open(local, 'wb') as f:
+            f.write(data)
+        OUTPUTS[fname] = local
+        # 记上游原名：对外交付链接历史上用的是上游名（如 YuE2_00002.flac），
+        # 本机却存成 mu_<hex>，上游一离线链接就废。/view 靠 xdn_file 反查（2026-10-27）
+        add_task('audio', str(text or '')[:100], fname, local, ok=True, tpl=tpl,
+                 xdn_file=found.get('filename') or '')
+        meta = probe_media(local)
+        return _audio_job_update(pid, status='succeeded', file=fname, local=local,
+                                 xdn_file=found.get('filename') or '',
+                                 duration=meta.get('duration'),
+                                 size_bytes=os.path.getsize(local),
+                                 _finalizing=False, stage='done', error='')
+    except Exception as e:
+        add_task('audio', str(text or '')[:100], pid, '', ok=False, error=str(e)[:200], tpl=tpl)
+        return _audio_job_update(pid, status='failed', error=str(e)[:200], _finalizing=False)
+
+
+def _poll_upstream_audio(pid):
+    """问上游这个 pid 现在什么状态。返回 (state, payload)：
+    ('done', found) / ('failed', msg) / ('processing', stage) / ('unknown', msg)"""
+    try:
+        with urllib.request.urlopen(f'{config.COMFY_URL}/history/{pid}', timeout=15) as r:
+            h = json.load(r)
+    except Exception as e:
+        return 'unknown', f'上游查询失败: {str(e)[:120]}'
+    if pid in h:
+        st = (h[pid] or {}).get('status', {}) or {}
+        if st.get('status_str') == 'error':
+            return 'failed', str(st.get('messages', ''))[:300]
+        found = _find_audio_output((h[pid] or {}).get('outputs'))
+        if found:
+            return 'done', found
+        # history 里已有但没产物：可能还在收尾，也可能是引擎没吐音频
+        return 'processing', 'finishing'
+    try:
+        with urllib.request.urlopen(f'{config.COMFY_URL}/queue', timeout=15) as r:
+            q = json.load(r)
+        running = [it[1] for it in (q.get('queue_running') or []) if len(it) > 1]
+        pending = [it[1] for it in (q.get('queue_pending') or []) if len(it) > 1]
+        if pid in running:
+            return 'processing', 'running'
+        if pid in pending:
+            return 'processing', 'queued'
+    except Exception:
+        pass
+    return 'unknown', '上游历史与队列里都没有这个 pid（可能被清理或网关重启过）'
+
+
+def _record_audio_async(pid, text, tpl, model=''):
+    """[2026-10-26 老大令] /v1/audio/generations 是异步接口：提交完立刻 return，
+    只把 prompt_id 丢回客户端，所以「计算记录」里从来没有音乐。
+    这里起后台线程轮询 history，出结果就下载产物 + add_task('audio')。
+    [2026-10-27] 同时维护 AUDIO_JOBS 台账，供 GET /v1/audio/generations/{pid} 查询。"""
+    _audio_job_new(pid, text, tpl, model)
+
+    def _worker():
+        deadline = time.time() + 3600
+        while time.time() < deadline:
+            time.sleep(8)
+            state, payload = _poll_upstream_audio(pid)
+            if state == 'done':
+                _finalize_audio(pid, payload, text, tpl)
+                return
+            if state == 'failed':
+                add_task('audio', str(text)[:100], pid, '', ok=False, error=payload, tpl=tpl)
+                _audio_job_update(pid, status='failed', error=payload)
+                return
+            if state == 'processing' and payload in ('running', 'finishing'):
+                with _AUDIO_LOCK:
+                    _cur = (AUDIO_JOBS.get(pid) or {}).get('stage')
+                if _cur != payload:
+                    _audio_job_update(pid, stage=payload)
+        add_task('audio', str(text)[:100], pid, '', ok=False, error='超时/上游无产物', tpl=tpl)
+        _audio_job_update(pid, status='failed', error='超时/上游无产物（60 分钟）')
+
+    threading.Thread(target=_worker, daemon=True).start()
 
 
 # ── 提示词历史（服务器端共享，各 10 条；runs/prompt_hist.json 持久化）[2026-08-15] ──
@@ -397,7 +998,7 @@ def ensure_xdn_ready(timeout=300):
 
 # ---------- 下载输出到本机 ----------
 def download_output(item, run_dir, subdir):
-    """从 XDN ComfyUI output 下载文件到本机运行目录"""
+    """从 XDN ComfyUI output 下载文件到本机运行目录（成功后立刻删上游那份）"""
     fname = item['filename']
     subfolder = item.get('subfolder', '')
     ftype = item.get('type', 'output')
@@ -437,17 +1038,38 @@ def _rename_temp_output(local_path, tpl_name):
         return local_path
 
 # ---------- 上传首帧图到 XDN input ----------
+def _backend_is_xdn():
+    """当前 ComfyUI 后端是否 XDN（SSH+PowerShell 辅助路径仅 XDN 机器可达）"""
+    return bool(config.XDN_HOST) and config.XDN_HOST in config.current_comfy_url()
+
+
 def upload_to_xdn(local_bytes, remote_name):
-    """上传首帧/参考图到 XDN ComfyUI input 目录"""
-    import paramiko
-    c = paramiko.SSHClient()
-    c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    c.connect(config.XDN_HOST, port=config.XDN_PORT, username=config.XDN_USER, password=config.XDN_PASS, timeout=15)
-    sftp = c.open_sftp()
-    remote_path = os.path.join(config.COMFY_INPUT_DIR, remote_name).replace('\\', '/')
-    with sftp.open(remote_path, 'wb') as f:
-        f.write(local_bytes)
-    sftp.close(); c.close()
+    """上传首帧/参考图到【当前后端】ComfyUI input 目录。
+    [2026-10-26] 双机自适应：改走当前后端 HTTP /upload/image（XDN/XDB 通用，走 COMFY_URL
+    动态后端，无需 SSH 凭据），替代原 paramiko SSH 直连 XDN —— 机器切到 XDB 时 XDN 离线，
+    SSH 15s 超时导致编辑/图生图/视频首帧等所有带图请求全断。
+    overwrite=true 与原 SFTP 盲覆盖语义一致；落盘名不符时显式报错。"""
+    base = config.current_comfy_url()
+    if not base:
+        raise RuntimeError('无可用 ComfyUI 后端')
+    boundary = '----gw' + uuid.uuid4().hex
+    body = b''.join([
+        ('--%s\r\nContent-Disposition: form-data; name="image"; filename="%s"\r\n'
+         'Content-Type: application/octet-stream\r\n\r\n' % (boundary, remote_name)).encode(),
+        local_bytes,
+        ('\r\n--%s\r\nContent-Disposition: form-data; name="overwrite"\r\n\r\ntrue\r\n--%s--\r\n'
+         % (boundary, boundary)).encode()])
+    req = urllib.request.Request(
+        base + '/upload/image', data=body,
+        headers={'Content-Type': 'multipart/form-data; boundary=%s' % boundary})
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        r = json.loads(resp.read().decode('utf-8', 'replace'))
+    name = r.get('name', '')
+    if r.get('subfolder'):
+        name = r['subfolder'] + '/' + name
+    if name != remote_name:
+        raise RuntimeError('后端落盘名与请求名不符: %r != %r' % (name, remote_name))
+    return name
 
 # ---------- HTTP 处理 ----------
 # [2026-08-15] vision-qa GENERAL_SINGLE 提示词内嵌（来源 C:\D\opt\vision-qa\prompts.py GENERAL_SINGLE；
@@ -746,6 +1368,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 {'id': 'krea2-caption', 'object': 'model', 'owned_by': 'local'},
                 {'id': 'z-image-caption', 'object': 'model', 'owned_by': 'local'},
                 {'id': 'z-image', 'object': 'model', 'owned_by': 'local'},
+                {'id': 'z-image-cc', 'object': 'model', 'owned_by': 'local'},
                 # Video (via ComfyUI)
                 {'id': 'h3-video', 'object': 'model', 'owned_by': 'local'},
                 {'id': 'h3-ref-video', 'object': 'model', 'owned_by': 'local'},
@@ -755,22 +1378,97 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 {'id': 'yue2-music', 'object': 'model', 'owned_by': 'local'},
                 {'id': 'stable-audio-3', 'object': 'model', 'owned_by': 'local'},
                 {'id': 'ace-step', 'object': 'model', 'owned_by': 'local'},
-                {'id': 'minimax-music3', 'object': 'model', 'owned_by': 'local'},
             ]})
         elif path == '/' or path == '/index.html':
             self._send_html()
+        elif path == '/preview':
+            # [2026-10-26] 网页预览页：图片/视频/音乐在网页里直接看/直接播，带文件名 + 下载按钮。
+            # 与 /view 的区别：/view 回裸文件流（inline），/preview 回 HTML 页（老大要"打开网页直接预览"）。
+            # 用法：https://lecoo.tailb5f10f.ts.net:8090/preview?filename=xxx.mp4&subfolder=video&type=output
+            import urllib.parse as _upp
+            import html as _html
+            _q = _upp.parse_qs(_upp.urlparse(self.path).query)
+            _fn = (_q.get('filename') or [''])[0]
+            _sf = (_q.get('subfolder') or [''])[0]
+            _ty = (_q.get('type') or ['output'])[0]
+            if not _fn:
+                self._send(400, {'error': 'missing filename'})
+                return
+            _ext = _fn.rsplit('.', 1)[-1].lower() if '.' in _fn else ''
+            _img_ext = {'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif', 'svg'}
+            _vid_ext = {'mp4', 'webm', 'mov', 'mkv'}
+            _aud_ext = {'flac', 'mp3', 'wav', 'ogg', 'm4a', 'aac'}
+            _src = '/view?' + _upp.urlencode({'filename': _fn, 'subfolder': _sf, 'type': _ty})
+            _dl = _src + '&download=1'
+            _fn_esc = _html.escape(_fn)
+            _src_esc = _html.escape(_src, quote=True)
+            if _ext in _img_ext:
+                # id=pvImg 供页面里的放大层接管；class=zoomable 给放大镜光标
+                _player = '<img id="pvImg" class="zoomable" src="%s" alt="%s">' % (_src_esc, _fn_esc)
+                _kind = '图片'
+                _hint = '点击图片放大 · 滚轮缩放 · 拖动平移 · 双击复位'
+            elif _ext in _vid_ext:
+                _player = '<video src="%s" controls autoplay playsinline></video>' % _src_esc
+                _kind = '视频'
+                _hint = '播放器右下角可全屏'
+            elif _ext in _aud_ext:
+                _player = '<audio src="%s" controls autoplay></audio>' % _src_esc
+                _kind = '音乐'
+                _hint = ''
+            else:
+                _player = '<p class="unknown">该文件类型不支持网页预览，请点下方按钮下载。</p>'
+                _kind = '文件'
+                _hint = ''
+            _page = (_PREVIEW_HTML
+                     .replace('{{TITLE}}', _fn_esc)
+                     .replace('{{PLAYER}}', _player)
+                     .replace('{{HINT}}', _hint)
+                     .replace('{{NAME}}', _fn_esc)
+                     .replace('{{KIND}}', _kind)
+                     .replace('{{DL}}', _html.escape(_dl, quote=True)))
+            _pb = _page.encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html; charset=utf-8')
+            self.send_header('Content-Length', str(len(_pb)))
+            self.send_header('Access-Control-Allow-Origin', '*')
+            self.end_headers()
+            self.wfile.write(_pb)
         elif path.startswith('/history') or path.startswith('/view'):
             # 代理 XDN 的 history/view 端点（魔哈轮询取结果用）
             import urllib.request
+            # [2026-10-26] filename/扩展名必须在发请求【之前】解析：上游 404 会抛异常，
+            # 原来写在 urlopen 之后，异常分支根本拿不到文件名，本地兜底形同虚设（实测仍 502）。
+            _qs0 = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            _fname = (_qs0.get('filename') or [''])[0]
+            _ext = _fname.rsplit('.', 1)[-1].lower() if '.' in _fname else ''
+            # [2026-10-26] 本地优先：本机 runs/ 有同名副本就直接回，
+            # 不必先去上游吃一次 404 白等（上游那份保留，老大要在 ComfyUI 界面翻看）。
+            if path.startswith('/view') and _fname:
+                if self._serve_local_inline(_fname, as_attachment=bool(_qs0.get('download'))):
+                    return
             try:
                 url = config.COMFY_URL + self.path
                 with urllib.request.urlopen(url, timeout=30) as resp:
                     data = resp.read()
                     self.send_response(200)
-                    self.send_header('Content-Type', resp.headers.get('Content-Type', 'application/json'))
+                    ctype = resp.headers.get('Content-Type', 'application/octet-stream')
+                    # [2026-10-26] 上游(XDB)把各类产物都当 octet-stream 回，浏览器点击直接下载。
+                    # 按扩展名修正 Content-Type + Content-Disposition: inline，让图片/视频/音乐
+                    # 在浏览器直接预览（在线看图、看视频、播放音频）；要下载须显式 ?download=1。
+                    _inline_ct = _INLINE_CT
+                    if _qs0.get('download'):
+                        self.send_header('Content-Disposition', 'attachment; filename="%s"' % _fname)
+                    elif _ext in _inline_ct:
+                        ctype = _inline_ct[_ext]
+                        self.send_header('Content-Disposition', 'inline')
+                    self.send_header('Content-Type', ctype)
                     self.end_headers()
                     self.wfile.write(data)
             except Exception as e:
+                # [2026-10-26] 双保险：本地优先分支已经试过一次，这里再试是防「刚下载完还没落索引」
+                if path.startswith('/view') and _fname:
+                    if self._serve_local_inline(_fname, as_attachment=bool(_qs0.get('download'))):
+                        return
                 self._send(502, {'error': str(e)})
         elif path == '/queue':
             # XDN 关机 或 ComfyUI 未就绪 → 快速返回 offline，避免直连 :8000 等 30s 拖死页面轮询
@@ -835,13 +1533,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # 模板库列表（网页端/API 端共用）：自动扫描 templates/ 目录
             self._send(200, {'ok': True, 'templates': template_engine.list_templates()})
         elif path == '/local_images':
-            # 本地 runs 目录所有图片/视频文件（历史记录面板用）[2026-08-15 加视频]
+            # 本地 runs 目录所有图片/视频/音频文件（历史记录面板用）
+            # [2026-08-15 加视频][2026-10-26 加音频：此前音乐只在「任务」里可见，历史面板没有（bug）]
             imgs = []
+            # [2026-10-26] 音频卡片要显示歌词标题（与任务面板一致）：task_id=music 文件名，
+            # 从 TASKS 反查 prompt/tpl 带给前端
+            _tp_map = {t.get('task_id'): t for t in TASKS if t.get('task_id')}
             for root, _, files in os.walk(config.RUNS_DIR):
                 for fn in files:
-                    if fn.lower().endswith(('.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.mov', '.webm')):
-                        kind = 'video' if fn.lower().endswith(('.mp4', '.mov', '.webm')) else 'image'
+                    _lo = fn.lower()
+                    if _lo.endswith(('.png', '.jpg', '.jpeg', '.webp', '.gif', '.mp4', '.mov', '.webm',
+                                     '.mp3', '.wav', '.flac', '.ogg', '.m4a')):
+                        if _lo.endswith(('.mp4', '.mov', '.webm')):
+                            kind = 'video'
+                        elif _lo.endswith(('.mp3', '.wav', '.flac', '.ogg', '.m4a')):
+                            kind = 'audio'
+                        else:
+                            kind = 'image'
+                        _tk = _tp_map.get(fn) or {}
                         imgs.append({'name': fn, 'kind': kind,
+                                     'prompt': _tk.get('prompt', ''),
+                                     'tpl': _tk.get('tpl', ''),
                                      'ts': time.strftime('%m-%d %H:%M', time.localtime(os.path.getmtime(os.path.join(root, fn))))})
             imgs.sort(key=lambda x: x['ts'], reverse=True)
             self._send(200, {'ok': True, 'images': imgs})
@@ -878,6 +1590,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(data)
             else:
                 self._send(404, {'ok': False, 'error': 'clip 文件不存在'})
+        elif path == '/live_stats':
+            # [2026-10-26] 顶部横幅实时监控：直通当前后端 /system_stats（毫秒级，无 SSH），
+            # 复刻 ComfyUI 资源插件的数据源（内存+显存），前端 2s 轮询出实时感。
+            # CPU% / GPU温度/利用率 仍走 /resources（SSH 采集，服务端缓存）。
+            try:
+                import urllib.request
+                with urllib.request.urlopen(config.COMFY_URL + '/system_stats', timeout=4) as resp:
+                    ss = json.loads(resp.read())
+                sysi = ss.get('system') or {}
+                dev = (ss.get('devices') or [{}])[0]
+                ram_t, ram_f = sysi.get('ram_total'), sysi.get('ram_free')
+                vram_t, vram_f = dev.get('vram_total'), dev.get('vram_free')
+                self._send(200, {'ok': True, 'live': {
+                    'gpu_name': dev.get('name'),
+                    'ram_total': ram_t, 'ram_free': ram_f,
+                    'ram_used_pct': round((ram_t - ram_f) / ram_t * 100, 1) if ram_t and ram_f is not None else None,
+                    'vram_total': vram_t, 'vram_free': vram_f,
+                    'vram_used_pct': round((vram_t - vram_f) / vram_t * 100, 1) if vram_t and vram_f is not None else None,
+                }})
+            except Exception as e:
+                self._send(200, {'ok': False, 'error': str(e)})
         elif path == '/resources':
             if xdn_is_offline():
                 self._send(200, {'ok': True, 'resources': {'cpu': None, 'memory': None, 'gpu_temp': None, 'gpu_util': None, 'gpu_mem_used': None, 'gpu_mem_total': None, 'ok': False, 'offline': True}})
@@ -890,6 +1623,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif path.startswith('/api/v3/contents/generations/tasks/'):
             # [2026-10-04 CDTV] Ark 视频任务轮询
             self._handle_ark_video_poll(path)
+        elif path.startswith('/v1/audio/generations/'):
+            # [2026-10-27 老大令] 出歌按 pid 查结果：agent 一次提交、轮询等待，不瞎重试
+            import urllib.parse as _up3
+            self._handle_audio_poll(_up3.unquote(path.rstrip('/').split('/')[-1]))
         elif path.startswith('/v1/videos/'):
             # [2026-10-05 BeefTV] 同步模式下的状态查询端点。
             # POST /v1/videos 同步阻塞（跑完才返回 200 + 文件名），客户端拿文件名来轮询
@@ -912,6 +1649,48 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._handle_file_info()
         else:
             self._send(404, {'ok': False, 'error': 'not found'})
+
+    def _handle_audio_poll(self, pid):
+        """[2026-10-27 老大令] GET /v1/audio/generations/{prompt_id} → JSON 状态 + 产物。
+
+        为什么要这个端点：POST /v1/audio/generations 是异步的，旧版只回 prompt_id，
+        agent 拿不到结果就去重复提交，同一首歌跑了 3 遍（OAD-159）。
+        现在提交 → 拿 id → 轮询这个地址（20~30 秒一次）→ status=succeeded 直接拿
+        文件名 / 预览链接 / 真实时长，一次提交只出一份产物。
+
+        status：processing（含 stage=queued/running/finishing）/ succeeded / failed / unknown
+        """
+        pid = (pid or '').strip()
+        if not pid:
+            self._send(400, {'ok': False, 'error': 'prompt_id 不能为空'})
+            return
+        with _AUDIO_LOCK:
+            job = dict(AUDIO_JOBS.get(pid) or {})
+        if job.get('status') in ('succeeded', 'failed'):
+            self._send(200, _audio_job_public(pid, job))
+            return
+        state, payload = _poll_upstream_audio(pid)
+        if state == 'done':
+            job = _finalize_audio(pid, payload, job.get('text', ''), job.get('template', ''))
+            self._send(200, _audio_job_public(pid, job))
+            return
+        if state == 'failed':
+            add_task('audio', job.get('text', ''), pid, '', ok=False, error=payload,
+                     tpl=job.get('template', ''))
+            job = _audio_job_update(pid, status='failed', error=payload)
+            self._send(200, _audio_job_public(pid, job))
+            return
+        if state == 'processing':
+            if job.get('stage') != payload:
+                job = _audio_job_update(pid, stage=payload)
+            self._send(200, _audio_job_public(pid, job))
+            return
+        # 上游查不到：台账里有就拿台账答（worker 还在轮询），否则明确回 unknown
+        if job:
+            self._send(200, _audio_job_public(pid, job))
+            return
+        self._send(404, {'ok': False, 'id': pid, 'object': 'audio', 'status': 'unknown',
+                         'error': payload})
 
     def _handle_v1_videos_status(self, task_id):
         """[2026-10-05] GET /v1/videos/{file} -> JSON 状态（BeefTV 轮询用）。
@@ -940,6 +1719,67 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         # 还没落盘：回报 processing 让客户端继续等
         self._send(200, {'id': name, 'object': 'video', 'status': 'processing'})
+
+    def _serve_local_inline(self, fname, as_attachment=False):
+        """按文件名从本机 runs/ 找本地副本并直接回（返回 True = 已响应）。
+
+        [2026-10-26] /view 优先走这里：8090 下载时已在本机 runs/ 存了一份，
+        直接回比代理上游快，也不怕上游清理 temp 导致 404。
+        上游自己那份不动（老大要在 ComfyUI 原生界面翻看）。
+        """
+        try:
+            p = OUTPUTS.get(fname)
+            if not p or not os.path.exists(p):
+                p = ''
+                for root, _, files in os.walk(config.RUNS_DIR):
+                    if fname in files:
+                        p = os.path.join(root, fname)
+                        break
+            # [2026-10-27 老大报「音乐无法播放」] 上游原名别名反查。
+            # 音频落盘会重命名成 mu_/vd_<hex>.<ext>，但对外交付的链接一直用上游原名
+            # （如 YuE2_00002.flac&subfolder=audio）。上游在线时靠代理上游能播，
+            # 上游一离线就 502 → 播放器 0:00/0:00，本机明明有那首歌也取不到。
+            # 这里用 tasks.json 记的 xdn_file 反查本机文件：零副本，两个名字都能开。
+            if not p or not os.path.exists(p):
+                for _t in TASKS:
+                    if (_t.get('xdn_file') or '') == fname:
+                        _lf = _t.get('file') or ''
+                        if _lf and os.path.exists(_lf):
+                            p = _lf
+                            break
+            # 再查持久映射（tasks.json 只有 15 条，老任务被挤掉靠这份）
+            if not p or not os.path.exists(p):
+                _alias_name = XDN_ALIAS.get(fname) or ''
+                if _alias_name:
+                    _ap = os.path.join(config.RUNS_DIR, 'audio', _alias_name)
+                    if os.path.exists(_ap):
+                        p = _ap
+                    else:
+                        for root, _, files in os.walk(config.RUNS_DIR):
+                            if _alias_name in files:
+                                p = os.path.join(root, _alias_name)
+                                break
+                    if p and os.path.exists(p):
+                        print(f'[view/alias] {fname} -> {os.path.basename(p)}', flush=True)
+            if not p or not os.path.exists(p):
+                return False
+            with open(p, 'rb') as f:
+                b = f.read()
+            ext = fname.rsplit('.', 1)[-1].lower() if '.' in fname else ''
+            self.send_response(200)
+            self.send_header('Content-Type', _INLINE_CT.get(ext) or 'application/octet-stream')
+            self.send_header('Content-Length', str(len(b)))
+            self.send_header('Content-Disposition',
+                             ('attachment; filename="%s"' % fname) if as_attachment else 'inline')
+            self.send_header('Access-Control-Allow-Origin', '*')
+            self.send_header('Cache-Control', 'max-age=3600')
+            self.end_headers()
+            self.wfile.write(b)
+            print(f'[view/local] {fname} <- {p}', flush=True)
+            return True
+        except Exception as e:
+            print(f'[view/local] failed {fname}: {e}', flush=True)
+            return False
 
     def _serve_output_file(self, task_id):
         """[2026-10-05] 按文件名返回 runs 里的产物。/output/{f} 与 /v1/videos/{f} 共用。
@@ -1003,10 +1843,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     body.setdefault('model', 'qwen-image-2.1-edit')
                 self._handle_openai_images(body)
             elif path == '/v1/videos/generations':
+                # [2026-10-26] 已弃用，只回 410（原因见 _handle_openai_videos 的注释）
                 self._handle_openai_videos(body)
             elif path == '/v1/videos':
                 # [2026-10-05] BeefTV 等走 newapi/OpenAI 风格的客户端打这个路径。
-                # /video（Toonflow 用的那个）与 /v1/videos/generations 的行为一律不动，
+                # /video（Toonflow 用的那个）行为一律不动，
                 # 这里只做路径归一：把 body 洗成 /video 认识的形式后转给 _handle_video。
                 self._handle_v1_videos_alias(body)
             elif path == '/api/v3/contents/generations/tasks':
@@ -1035,6 +1876,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._handle_list_images(body)
             elif path == '/list_loras':
                 self._handle_list_loras(body)
+            elif path == '/upload_lora':
+                self._handle_upload_lora(body)
             elif path == '/power_on':
                 import power
                 import asyncio
@@ -1195,7 +2038,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _handle_v1_videos_alias(self, body):
         """[2026-10-05] /v1/videos 兼容入口（给 BeefTV 等 newapi/OpenAI 风格客户端）。
 
-        /video（Toonflow）与 /v1/videos/generations 的行为都不动，这里只把不同来源的
+        /video（Toonflow）的行为不动，这里只把不同来源的
         字段名归一后转给 _handle_video，行为与 /video 完全一致：
           prompt  <- prompt / text
           duration<- duration / seconds / duration_seconds（秒，转 float）
@@ -1239,6 +2082,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return str(v)
             return '16:9'
 
+        def _pp():
+            """后处理开关。默认 False（AI 通道出干净素材）。
+            传 postprocess / post_process / upscale 任一真值才开启插帧+放大+颗粒。"""
+            for k in ('postprocess', 'post_process', 'premium', 'finish'):
+                if k in body and body.get(k) is not None:
+                    v = body.get(k)
+                    if isinstance(v, str):
+                        return v.strip().lower() in ('1', 'true', 'yes', 'on')
+                    return bool(v)
+            return False
+
         def _b64(*keys):
             for k in keys:
                 v = body.get(k)
@@ -1253,6 +2107,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'prompt': prompt,
             'duration': _dur() if _dur() is not None else 7,
             'aspect': _aspect(),
+            # [2026-10-26] seed 原来在这里被丢掉：上层传了也进不了工作流，导致重复提交拿缓存。
+            # 客户端叫 seed / noise_seed / random_seed 都收。
+            'seed': body.get('seed', body.get('noise_seed', body.get('random_seed'))),
+            # [2026-10-27 老大令] /v1/videos 是 AI 通道，默认出**干净素材**：不插帧、不放大、
+            # 不加胶片颗粒（后期还要二次加工）。要带后处理显式传 postprocess: true。
+            # 前端 /video 界面走老行为（默认 True），不受影响。
+            'postprocess': _pp(),
         }
         if model in ('h3-ref', 'h3-ref-video', 'minimax-h3-ref', 'h3-ref2v'):
             # [2026-10-04] 参考复刻模式：图进 ref_image_0..8 当 <Picture N> 角色/三视图参考，
@@ -1287,34 +2148,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._handle_video(new_body)
 
     def _handle_openai_videos(self, body):
-        """OpenAI-compatible video: POST /v1/videos/generations"""
-        prompt = body.get('prompt', '')
-        model = (body.get('model') or 'h3-video').lower()
-        try:
-            import template_engine
-            tpl = 'minimax_h3\uff08\u6587\u751f\u89c6\u9891\uff09.json'
-            ui, path = template_engine.load_template(tpl)
-            if ui:
-                params = {'prompt': prompt}
-                result = template_engine.ui_to_api(ui, params=params, save_prefix='openai_vid')
-                api = result[0] if isinstance(result, tuple) else result
-                if api:
-                    import urllib.request
-                    fwd = json.dumps({'prompt': api, 'client_id': 'openai_vid'}).encode()
-                    req = urllib.request.Request(config.COMFY_URL + '/prompt',
-                        data=fwd, headers={'Content-Type': 'application/json'}, method='POST')
-                    with urllib.request.urlopen(req, timeout=30) as resp:
-                        resp_data = json.loads(resp.read())
-                    pid = resp_data.get('prompt_id', '')
-                    self._send(200, {'id': pid, 'status': 'processing', 'model': model})
-                    return
-            self._send(500, {'error': {'message': 'template load failed'}})
-        except Exception as e:
-            self._send(500, {'error': {'message': str(e)}})
+        """[2026-10-26 弃用] POST /v1/videos/generations —— 保留空壳只回 410。
+
+        原实现走模板 templates/minimax_h3（文生视频）.json，那个模板是
+        1344×768 / 73 帧 + FL_RIFE 2x 插帧 + ImageScaleBy ×2，像素量约是生产路径
+        （544×960 / 53 帧、不插帧）的 2.4 倍，20G 卡在 SamplerCustomAdvanced 直接 OOM
+        （2026-10-26 03:27 实测 task b3aa84b3）；模板本身也比当前节点版本旧
+        （SaveImageAdvanced 缺 bit_depth / input_color_space，输出被忽略）。
+        日志统计：该路径历史总调用 3 次（10-02~10-04，均为自测），此后零调用。
+        需要视频请用 POST /v1/videos（生产入口，走 xdn_client.gen_video）。
+        """
+        self._send(410, {'error': {
+            'message': 'POST /v1/videos/generations 已弃用，请改用 POST /v1/videos',
+            'deprecated': True,
+            'use': '/v1/videos',
+        }})
 
     def _handle_openai_audio(self, body):
         """OpenAI-compatible audio: POST /v1/audio/generations
-        model: yue2 / stable-audio / ace-step / minimax-music3
+        model: yue2 / stable-audio / ace-step
         body: {model, prompt, lyrics, style, duration}"""
         prompt = body.get('prompt', '')
         lyrics = body.get('lyrics', '')
@@ -1328,7 +2180,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 'yue2-music': 'YuE2-music.json',
                 'yue2-cover': 'YuE2-cover.json',
                 'ace-step': 'ACE-Step.json',
-                'minimax-music3': 'MiniMax-music3.json',
                 'stable-audio': 'StableAudio3.json',
                 'stable-audio-3': 'StableAudio3.json',
             }
@@ -1345,13 +2196,36 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 # Actually, workflows are on disk, not served via HTTP. Let's use a different approach.
                 self._send(500, {'error': {'message': f'template not found: {tpl}. Use ComfyUI UI at 100.119.140.33:8000 for music generation.'}})
                 return
-            style_part, lyric_part = _split_style_lyrics(prompt or lyrics or style, body.get('instructions'))
-            params = {
-                'prompt': lyric_part,
-                'lyrics': lyric_part,
-                # [2026-10-04] [关键词] 进曲风槽、正文进歌词槽；instructions 最高优先
-                'style': style_part,
-            }
+            # [2026-10-26] style 显式直传优先（docstring 承诺的 body.style 此前被
+            # `prompt or lyrics or style` 拆分逻辑吞掉——lyrics 以 [verse] 开头时
+            # 会把 "verse" 当曲风、style 字段整个丢失，MiniMax v3 两首翻车实证）。
+            # instructions（BeefTV 声音指令）仍最高优先。
+            style_in = str(body.get('style') or '').strip()
+            if style_in:
+                # 🔴 [2026-10-26 修] 这分支原来不赋值 lyric_part，导致下面 ACE-Step 的
+                # `_ensure_ace_sections(lyric_part)` 抛 UnboundLocalError ——
+                # 凡带 style 的音乐请求（comfyui大师 出歌默认带曲风）一律 500。
+                lyric_part = str(lyrics or '').strip()
+                params = {'style': body.get('instructions') or style_in,
+                          'prompt': lyric_part, 'lyrics': lyric_part}
+            else:
+                # [2026-10-26] prompt 与 lyrics 分字段显式传入时直接就位，不走拆分。
+                # 🔴 此前 `_split_style_lyrics(prompt or lyrics or style)` 会无视独立的
+                # lyrics 字段：comfyui大师 传 prompt=风格句+lyrics=带标签歌词，结果风格句
+                # 被整体填进歌词槽唱出来（首单实证）。instructions（BeefTV 声音指令）仍最高优先。
+                _p_in = str(prompt or '').strip()
+                _l_in = str(lyrics or '').strip()
+                if _p_in and _l_in:
+                    style_part = body.get('instructions') or _p_in
+                    lyric_part = _l_in
+                else:
+                    style_part, lyric_part = _split_style_lyrics(prompt or lyrics or style, body.get('instructions'))
+                params = {
+                    'prompt': lyric_part,
+                    'lyrics': lyric_part,
+                    # [2026-10-04] [关键词] 进曲风槽、正文进歌词槽；instructions 最高优先
+                    'style': style_part,
+                }
             if tpl == 'ACE-Step.json':  # [2026-10-05] ACE 无段落标签=纯伴奏，自动补
                 params['prompt'] = params['lyrics'] = _ensure_ace_sections(lyric_part)
             # 音乐模板是 API 格式（class_type/inputs），不走 UI→API 转换
@@ -1389,7 +2263,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 with urllib.request.urlopen(req, timeout=30) as resp:
                     resp_data = json.loads(resp.read())
                 pid = resp_data.get('prompt_id', '')
-                self._send(200, {'id': pid, 'status': 'processing', 'model': model})
+                # [2026-10-26] 异步音乐接口补记录：后台线程等出片后写进「计算记录」
+                if pid:
+                    _record_audio_async(pid, params.get('lyrics') or params.get('prompt') or '', tpl, model)
+                # [2026-10-27 老大令] 回包把「去哪查结果」写死，agent 不用猜、不用重复提交
+                self._send(200, {
+                    'ok': True, 'id': pid, 'object': 'audio', 'status': 'processing',
+                    'model': model, 'template': tpl,
+                    'poll_url': '/v1/audio/generations/' + pid,
+                    'poll_hint': '每 20~30 秒 GET 一次 poll_url，status=succeeded 即为成品；'
+                                 'processing 期间禁止重复提交同一首（一次提交只出一份）',
+                })
                 return
             self._send(500, {'error': {'message': 'template build failed'}})
         except Exception as e:
@@ -1413,7 +2297,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'yue2-music': 'YuE2-music.json',
             'yue2-cover': 'YuE2-cover.json',
             'ace-step': 'ACE-Step.json',
-            'minimax-music3': 'MiniMax-music3.json',
             'stable-audio': 'StableAudio3.json',
             'stable-audio-3': 'StableAudio3.json',
         }
@@ -1599,7 +2482,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         tpl_map = {
             'yue2': 'YuE2-music.json', 'yue2-music': 'YuE2-music.json', 'yue2-cover': 'YuE2-cover.json',
-            'ace-step': 'ACE-Step.json', 'minimax-music3': 'MiniMax-music3.json',
+            'ace-step': 'ACE-Step.json',
             'stable-audio': 'StableAudio3.json', 'stable-audio-3': 'StableAudio3.json',
         }
         tpl = tpl_map.get(model, 'YuE2-music.json')
@@ -1696,7 +2579,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with open(local, 'wb') as f:
                 f.write(data)
             OUTPUTS[fname] = local
-            add_task('audio', str(text)[:100], fname, local, ok=True, tpl=tpl)
+            add_task('audio', str(text)[:100], fname, local, ok=True, tpl=tpl,
+                     xdn_file=found.get('filename') or '')
             # 🔴 CDTV 的 voice_design 解析走 bytes.fromhex(trial_audio)——MiniMax 真格式是
             # **十六进制编码的音频字节**，不是 URL（10-04 实测回 URL 报"未返回 trial_audio"）。
             # CDTV 会把解出来的字节存成 .mp3，故先 ffmpeg 转 mp3（转不动就原样 hex）。
@@ -1756,7 +2640,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             'qwen-image': 'QW_image2.1-\u6587\u751f\u56fe.json',
             'krea2': 'Krea2 Turbo-\u6587\u751f\u56fe.json',
             'krea2-turbo': 'Krea2 Turbo-\u6587\u751f\u56fe.json',
+            # [2026-10-26] krea2 第二工作流：int8_convrot 底模（muse 版同参同 LoRA，只换主模型）
+            'krea2-int8': 'Krea2 int8-\u6587\u751f\u56fe.json',
             'z-image': 'Z-IMAGE\u6587\u751f\u56fe.json',
+            # [2026-10-27] Z-Image 双 Cc LoRA 叠加工作流：白皮2.8D@0.6 + 风情万种@0.65
+            'z-image-cc': 'Ztest-ZI-Cc-baipi0.6+fqwz0.65.json',
             'qwen-image-2.1-edit': 'QW_image2.1-\u56fe\u50cf\u7f16\u8f91.json',
             'qwen-image-edit': 'QW_image2.1-\u56fe\u50cf\u7f16\u8f91.json',
             'krea2-caption': 'Krea2 Turbo-\u53cd\u63a8\u6587\u751f\u56fe.json',
@@ -2103,8 +2991,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send(400, {'ok': False, 'error': f'反推失败: {rr.get("error", "无结果")}'})
                 return
         if not prompt:
-            self._send(400, {'ok': False, 'error': 'prompt required（反推模板需要图片反推或直接给 prompt）'})
-            return
+            # [2026-10-27] 模板自带默认提示词时允许不传 prompt（如 Krea2 编辑模板存着四视图原句），
+            # 引擎端「空 prompt 不覆盖」，直接跑模板那句。没有默认提示词的模板照旧 400。
+            if not template_engine.template_default_prompt(ui):
+                self._send(400, {'ok': False, 'error': 'prompt required（反推模板需要图片反推或直接给 prompt）'})
+                return
         # 首尾帧注入：first_image/first_image_name + last_image/last_image_name
         # → 上传 XDN input，按 LoadImage 节点顺序注入（首帧→第1个、尾帧→第2个）
         ff_names = []
@@ -2206,9 +3097,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         OUTPUTS[task_id] = local
         add_task(ameta['output'], prompt, task_id, local, ok=True, tpl=tpl_name)
         # 不立即释放显存：模型留给连续任务复用（auto_free_loop 空闲 60s 统一释放）
+        # [2026-10-26] 直接回持久文件的预览/下载链接：task_id 是 runs 里的最终文件名
+        # （_rename_temp_output 改过名），而 history 里那个 ComfyUI_temp_*.png 是 type=temp，
+        # 会被 ComfyUI 清理 → agent 拿 temp 名拼链接必然 404（老大实测踩到）。
+        _q2 = urllib.parse.quote(task_id)
+        _pv = f'https://lecoo.tailb5f10f.ts.net:8090/preview?filename={_q2}&type=output'
+        # [2026-10-27] 回产物真实规格（probe_media 已查/已缓存），agent 照抄进 iss；
+        # duration 只有视频有值，图片是 None。
+        _mi = probe_media(local)
         self._send(200, {'ok': True, 'type': ameta['output'], 'task_id': task_id,
                          'file': local, 'xdn_file': out.get('filename'),
                          'template': tpl_name, 'prompt': prompt,
+                         'width': _mi.get('width'), 'height': _mi.get('height'),
+                         'duration': _mi.get('duration'),
+                         'size_label': ('%dx%d' % (_mi['width'], _mi['height'])) if _mi.get('width') else None,
+                         'url_preview': _pv,
+                         'url_output': f'https://lecoo.tailb5f10f.ts.net:8090/output/{_q2}',
                          't_boot': LAST_BOOT, 't_total': round(_t.time() - _t0, 1)})
 
     # ---------- [2026-10-04 CDTV] 火山 Ark v3 视频任务协议兼容层 ----------
@@ -2273,7 +3177,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if not prompt:
             self._send(400, {'error': {'code': 'InvalidParameter', 'message': 'prompt 为空'}})
             return
-        gen_body = {'prompt': prompt, 'duration': duration, 'aspect': ratio}
+        gen_body = {'prompt': prompt, 'duration': duration, 'aspect': ratio,
+                    'seed': params.get('seed', params.get('noise_seed', body.get('seed')))}
         if model.startswith('h3-ref') or (refs and first_b64 is None and last_b64 is None):
             gen_body['mode'] = 'ref'
             gen_body['ref_images'] = refs
@@ -2326,13 +3231,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 upload_to_xdn(base64.b64decode(s), rname)
                 return rname
             if gen_body.get('mode') == 'ref':
+                _ppv = gen_body.get('postprocess')
+                _ppv = False if _ppv is None else bool(_ppv)   # AI 通道默认干净
                 v = generator.gen_video_ref2v(gen_body['prompt'], refs,
                                               duration_s=gen_body.get('duration', 5),
-                                              aspect=gen_body.get('aspect', '16:9'))
+                                              aspect=gen_body.get('aspect', '16:9'),
+                                              seed=gen_body.get('seed'),
+                                              postprocess=_ppv)
             else:
                 v = generator.gen_video(gen_body['prompt'], _prep('first'), _prep('last'),
                                         duration_s=gen_body.get('duration', 5),
-                                        aspect=gen_body.get('aspect', '16:9'))
+                                        aspect=gen_body.get('aspect', '16:9'),
+                                        seed=gen_body.get('seed'))
             run_dir = make_run_dir('video')
             local = download_output(v, run_dir, '')
             if not local:
@@ -2405,7 +3315,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     with open(local_found, 'rb') as f:
                         upload_to_xdn(f.read(), img_name)
                     return img_name
-                # 兼容旧行为：XDN output/Svc 里的已生成图
+                # 兼容旧行为：XDN output/Svc 里的已生成图（仅 XDN 后端可达；
+                # XDB 后端时 XDN 离线，SSH 必超时——直接报错，不空等 15s）
+                if not _backend_is_xdn():
+                    self._send(400, {'ok': False, 'error': f'图片 {img_name} 不在本地 runs（当前后端非 XDN，XDN 旧图不可达）'})
+                    return None
                 import paramiko
                 c = paramiko.SSHClient()
                 c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
@@ -2454,9 +3368,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not refs:
                 self._send(400, {'ok': False, 'error': 'mode=ref 无有效参考图'})
                 return
+            # postprocess 未显式给（前端 /video 老调用）→ 保持老行为带后处理；
+            # /v1/videos 通道会显式传布尔值，AI 默认 False = 干净素材。
+            _ppv = body.get('postprocess')
+            _ppv = True if _ppv is None else bool(_ppv)
             v = generator.gen_video_ref2v(prompt, refs[:9],
                                           duration_s=body.get('duration', 7),
-                                          aspect=body.get('aspect', '9:16'))
+                                          aspect=body.get('aspect', '9:16'),
+                                          seed=body.get('seed'),
+                                          postprocess=_ppv)
         else:
             first_name = _prepare_image('first')
             if first_name is None and ('first_image' in body or 'first_image_name' in body):
@@ -2466,7 +3386,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             v = generator.gen_video(prompt, first_name, last_name,
                                     duration_s=body.get('duration', 7),
-                                    aspect=body.get('aspect', '9:16'))
+                                    aspect=body.get('aspect', '9:16'),
+                                    seed=body.get('seed'))
         run_dir = make_run_dir('video')
         local = download_output(v, run_dir, '')
         if not local:
@@ -2476,33 +3397,56 @@ class Handler(http.server.BaseHTTPRequestHandler):
         OUTPUTS[task_id] = local
         add_task('video', prompt, task_id, local, ok=True, tpl=body.get('template', ''))
         # 不立即释放显存：模型留给连续任务复用（auto_free_loop 空闲 60s 统一释放）
+        _mi = probe_media(local)
         self._send(200, {'ok': True, 'type': 'video', 'task_id': task_id,
                          'file': local, 'xdn_file': v.get('filename'),
+                         'width': _mi.get('width'), 'height': _mi.get('height'),
+                         'duration': _mi.get('duration'),
+                         'size_label': ('%dx%d' % (_mi['width'], _mi['height'])) if _mi.get('width') else None,
+                         'seed': generator.last_seed,
                          't_boot': LAST_BOOT, 't_total': round(_t.time() - _t0, 1)})
 
     def _handle_list_images(self, body):
-        """列出 XDN 最近生成的图片（供视频首帧选择）"""
-        if xdn_is_offline():
-            self._send(200, {'ok': True, 'images': []})
-            return
-        try:
-            import paramiko
-            c = paramiko.SSHClient()
-            c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            c.connect(config.XDN_HOST, port=config.XDN_PORT, username=config.XDN_USER,
-                      password=config.XDN_PASS, timeout=15)
-            cmd = f'powershell -NoProfile -Command "Get-ChildItem {config.XDN_OUTPUT_SVC_DIR} -Filter *.png -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 30 Name | ForEach-Object {{ $_.Name }}"'
-            _, out, _ = c.exec_command(cmd, timeout=20)
-            names = [l.strip() for l in out.read().decode(errors='replace').splitlines() if l.strip()]
-            c.close()
-            self._send(200, {'ok': True, 'images': names})
-        except Exception as e:
-            self._send(500, {'ok': False, 'error': f'列出图片失败: {e}'})
+        """列出最近生成的图片（供视频首帧/参考图选择）。
+
+        [2026-10-26] 两台机器生成的图都会落到本机 runs/img（8090 下载副本），
+        直接列本地就是全量，不必 SSH 去上游 output/Svc 列——上游随时可能离线。
+        上游 (ComfyUI 自己的 output/temp) 一律不动，老大要在原生界面里翻看。
+        """
+        names = []
+        img_root = os.path.join(config.RUNS_DIR, 'img')
+        if os.path.isdir(img_root):
+            files = [f for f in os.listdir(img_root) if f.lower().endswith('.png')]
+            files.sort(key=lambda f: os.path.getmtime(os.path.join(img_root, f)), reverse=True)
+            names = files[:30]
+        self._send(200, {'ok': True, 'images': names})
 
     def _handle_list_loras(self, body):
         """列出 XDN models/loras 下各子目录的 lora，按文件夹分组（供生图选择）"""
         if xdn_is_offline():
             self._send(200, {'ok': True, 'groups': []})
+            return
+        if not _backend_is_xdn():
+            # [2026-10-26] 双机自适应：XDB 后端时从 object_info（LoraLoaderModelOnly
+            # 的 lora_name 枚举，随当前后端拉取并缓存 1h）推导分组，不再 SSH 已离线的 XDN
+            oi = template_engine.get_object_info() or {}
+            nd = oi.get('LoraLoaderModelOnly') or {}
+            combo = None
+            for sec in ('required', 'optional'):
+                v = (nd.get('input', {}).get(sec) or {}).get('lora_name')
+                if isinstance(v, list) and v:
+                    # 0.42 的 combo 序列化为 [[选项...], ...]（外层再包一层），解包
+                    combo = v[0] if isinstance(v[0], list) else v
+                    break
+            groups = {}
+            for path in (combo or []):
+                if '/' not in path and '\\' not in path:
+                    continue  # 与 XDN 行为一致：仅列子目录分组
+                d, _, fname = path.replace('\\', '/').partition('/')
+                if fname:
+                    groups.setdefault(d, []).append(fname)
+            result = [{'name': d, 'loras': sorted(groups[d])} for d in sorted(groups)]
+            self._send(200, {'ok': True, 'groups': result})
             return
         try:
             import paramiko
@@ -2527,6 +3471,52 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send(200, {'ok': True, 'groups': result})
         except Exception as e:
             self._send(500, {'ok': False, 'error': f'列出 lora 失败: {e}'})
+
+    def _handle_upload_lora(self, body):
+        """把一只 LoRA（base64）写到【当前活跃后端】的 models/loras/<subfolder>/<filename>。
+        后端感知：XDN(Windows) 走 XDN_HOST paramiko；XDB(Debian) 走 XDB_HOST paramiko，
+        落盘点是 XDB 上的共享 NTFS 挂载 /mnt/xdn-models（XDB 与 XDN 双系统共用，rw）。
+        不写死 XDN —— XDN 离线（机器在 Debian）时直连必超时。"""
+        subfolder = (body.get('subfolder') or '').strip().replace('\\', '/').replace('..', '')
+        filename = (body.get('filename') or '').strip()
+        data_b64 = body.get('data') or ''
+        if not subfolder or not filename or not data_b64:
+            self._send(400, {'ok': False, 'error': '需要 subfolder / filename / data(base64)'})
+            return
+        try:
+            import base64 as _b64
+            raw = _b64.b64decode(data_b64)
+        except Exception as e:
+            self._send(400, {'ok': False, 'error': f'base64 解码失败: {e}'})
+            return
+        is_xdn = _backend_is_xdn()
+        if is_xdn:
+            host, port, user, pwd = config.XDN_HOST, config.XDN_PORT, config.XDN_USER, config.XDN_PASS
+            base = config.XDN_LORAS_DIR.replace('\\', '/').rstrip('/')
+        else:
+            host, port, user, pwd = config.XDB_HOST, config.XDB_PORT, config.XDB_USER, config.XDB_PASS
+            base = config.XDB_LORAS_DIR.rstrip('/')
+        try:
+            import paramiko
+            c = paramiko.SSHClient()
+            c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            c.connect(host, port=port, username=user, password=pwd, timeout=30,
+                      banner_timeout=30, auth_timeout=30)
+            sftp = c.open_sftp()
+            remote_dir = base + '/' + subfolder
+            try:
+                sftp.mkdir(remote_dir)
+            except IOError:
+                pass  # 目录已存在
+            remote_path = remote_dir + '/' + filename
+            with sftp.file(remote_path, 'wb') as f:
+                f.write(raw)
+            sftp.close()
+            c.close()
+            self._send(200, {'ok': True, 'backend': 'XDN' if is_xdn else 'XDB',
+                             'remote_path': remote_path, 'bytes': len(raw)})
+        except Exception as e:
+            self._send(500, {'ok': False, 'error': f'SFTP 上传失败: {e}'})
 
     def _handle_reverse_prompt(self, body):
         """图片反推提示词：调 litellm codex-model（视觉）按专业人设反推"""
@@ -2644,6 +3634,13 @@ _WEBPAGE = r'''<!DOCTYPE html>
 <style>
 :root{--bg:#0f1117;--card:#181b25;--border:#2a2f3a;--text:#e6e9f0;--dim:#8b93a7;--ok:#22c55e;--bad:#ef4444;--warn:#f59e0b;--accent:#3b82f6}
 body.light{--bg:#f4f6fa;--card:#ffffff;--border:#dde3ec;--text:#1f2430;--dim:#5c6470;--accent:#2563eb}
+/* [2026-10-26] 横幅迷你资源仪表（复刻 ComfyUI 资源插件样式：色块填充条+标签+数值） */
+.gauge{position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:64px;height:22px;border-radius:4px;background:#1c1f26;border:1px solid #262b36;overflow:hidden;font-size:11px;color:#e6e9f0}
+.gauge i{position:absolute;left:0;top:0;bottom:0;width:0%;transition:width .5s ease}
+.gauge b{position:relative;font-weight:400;margin-right:5px;color:#c7cdd9}
+.gauge em{position:relative;font-style:normal;font-weight:600}
+body.light .gauge{background:#e8ecf2;border-color:#d5dbe5;color:#1f2430}
+body.light .gauge b{color:#3a4150}
 body.light textarea,body.light select,body.light input[type=file],body.light input[type=number]{background:#fff;border-color:#cbd5e1;color:#1f2430}
 body.light .result{background:#f8fafc;border-color:#e2e8f0}
 body.light button.gray{background:#e2e8f0;color:#1f2430}
@@ -2726,7 +3723,13 @@ body.light .task-item{background:#f8fafc}
     </div>
   </div>
   <div class="appbar-row" style="justify-content:space-between">
-    <span id="resInline" style="font-size:12px;color:var(--dim)">📊 资源获取中...</span>
+    <span id="resInline" style="display:inline-flex;gap:6px;align-items:center">
+      <span class="gauge" id="gCpu"><i style="background:#5c636e"></i><b>CPU</b><em>-</em></span>
+      <span class="gauge" id="gMem"><i style="background:#2f9e44"></i><b>内存</b><em>-</em></span>
+      <span class="gauge" id="gGpu"><i style="background:#1971c2"></i><b>GPU</b><em>-</em></span>
+      <span class="gauge" id="gVram"><i style="background:#1971c2"></i><b>显存</b><em>-</em></span>
+      <span class="gauge" id="gTemp"><i style="background:#2f9e44"></i><b>温度</b><em>-</em></span>
+    </span>
     <div style="display:flex;gap:8px;align-items:center">
       <button id="taskHistBtn">📋 任务 <span id="taskHistCount">0</span></button>
       <button id="histImgBtn" title="本地所有历史图片：选择插入/删除">🖼️ 历史记录</button>
@@ -2842,13 +3845,24 @@ body.light .task-item{background:#f8fafc}
   </div>
 
   <!-- 图片/视频放大 Modal（视频点击弹窗播放，交互与图片一致）-->
-  <div id="imgModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:999;cursor:zoom-out;text-align:center">
-    <img id="imgModalImg" style="display:block;max-width:92%;max-height:82%;margin:4vh auto 0;border-radius:8px">
+  <div id="imgModal" style="display:none;position:fixed;inset:0;background:rgba(6,8,12,.94);z-index:999;cursor:zoom-out;text-align:center;overflow:hidden">
+    <img id="imgModalImg" style="display:block;max-width:92%;max-height:82%;margin:4vh auto 0;border-radius:8px;transform-origin:center center;will-change:transform;cursor:grab;user-select:none;-webkit-user-drag:none">
     <video id="imgModalVid" controls style="max-width:92%;max-height:82%;margin:4vh auto 0;border-radius:8px;background:#000"></video>
+    <audio id="imgModalAud" controls style="display:none;max-width:80%;width:80%;margin:30vh auto 0"></audio>
     <div style="margin-top:10px">
       <a id="imgModalLink" href="#" target="_blank" style="color:var(--accent)">🔗 在新窗口打开原图 ↗</a>
       <span id="imgModalIdx" style="color:var(--dim);font-size:12px;margin-left:12px"></span>
     </div>
+    <!-- [2026-10-26] 图片缩放工具条：滚轮缩放 / 拖动平移 / 双击复位，与 /preview 预览页同一套手感 -->
+    <div id="imgModalZoomBar" style="position:fixed;left:50%;bottom:16px;transform:translateX(-50%);display:none;gap:8px;align-items:center;background:rgba(20,22,28,.94);border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:8px 12px;z-index:1001;color:#cfd5e2;font-size:13px;white-space:nowrap">
+      <button id="imgZoomOut" style="background:rgba(255,255,255,.14);color:#fff;border:none;border-radius:8px;padding:5px 12px;font-size:15px;cursor:pointer">−</button>
+      <span id="imgZoomPct" style="min-width:54px;text-align:center;color:#fff;font-variant-numeric:tabular-nums">100%</span>
+      <button id="imgZoomIn" style="background:rgba(255,255,255,.14);color:#fff;border:none;border-radius:8px;padding:5px 12px;font-size:15px;cursor:pointer">+</button>
+      <button id="imgZoomFit" style="background:rgba(255,255,255,.14);color:#fff;border:none;border-radius:8px;padding:5px 10px;font-size:13px;cursor:pointer" title="恢复适应窗口">适应</button>
+      <button id="imgZoomReal" style="background:rgba(255,255,255,.14);color:#fff;border:none;border-radius:8px;padding:5px 10px;font-size:13px;cursor:pointer" title="按原始像素显示">1:1</button>
+      <span style="opacity:.6;font-size:12px">滚轮缩放 · 拖动平移 · 双击复位</span>
+    </div>
+    <button id="imgModalClose" style="position:fixed;top:16px;right:18px;width:40px;height:40px;border:none;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;font-size:22px;line-height:1;cursor:pointer;z-index:1002" title="关闭（Esc）">×</button>
     <button id="imgModalPrev" style="position:fixed;left:16px;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.12);border:none;color:#fff;font-size:28px;padding:10px 16px;border-radius:8px;cursor:pointer;z-index:1000">‹</button>
     <button id="imgModalNext" style="position:fixed;right:16px;top:50%;transform:translateY(-50%);background:rgba(255,255,255,.12);border:none;color:#fff;font-size:28px;padding:10px 16px;border-radius:8px;cursor:pointer;z-index:1000">›</button>
   </div>
@@ -2983,12 +3997,13 @@ let recentImg=null;
 async function refreshStatus(){
   // 并行拉取三个接口，各带真超时（AbortController，超时即取消连接，不占连接池）
   const jStatus=await fetchJSON('status',8000);
-  const jRes=await fetchJSON('resources',20000);  // resources 首次 SSH 采集慢；米家兜底路径可能 ~13s
+  const jLive=await fetchJSON('live_stats',5000);  // [2026-10-26] 直通后端毫秒级，内存/显存实时
+  const jRes=await fetchJSON('resources',20000);  // resources 走 SSH 采集慢（服务端缓存 20s）；米家兜底路径可能 ~13s
   const jQueue=await fetchJSON('queue',8000);
   try{
     const s=(jStatus&&jStatus.status)||{};
     setPill('comfyPillH',!!s.comfyui,'ComfyUI 运行中','ComfyUI 未运行');
-    setPill('sshPillH',s.ssh==='connected','SSH 已连接','SSH 断开');
+    setPill('sshPillH',s.ssh==='connected','SSH 已连接'+(s.sysname?('·'+s.sysname):''),'SSH 断开');
     if(s.gpu){const p=s.gpu.split(',');$('gpuTxt2').textContent=(p[0]||'').trim();}
     $('cpuTxt').textContent=s.cpu||'-';
     $('memTxt').textContent=s.memory?s.memory+' GB':'-';
@@ -2996,28 +4011,44 @@ async function refreshStatus(){
     $('hostTxt2').textContent=s.hostname||'-';
   }catch(e){}
   // 实时资源（悬浮面板 📊 资源 + 按钮内联数值）
+  // [2026-10-26] 内存/显存优先用 live_stats（直通后端 2s 实时，复刻 ComfyUI 资源插件）；
+  // CPU%/GPU 温度/利用率走 /resources（SSH 采集，20s 缓存）
   try{
     const r=jRes&&jRes.resources;
-    if(r){
-      const set=(id,v)=>{const el=$(id);if(el)el.textContent=v;};
-      set('cpuUseTxtF',r.cpu!=null?r.cpu+'%':'-');
-      set('memUseTxtF',r.memory!=null?r.memory+'%':'-');
-      set('gpuTempTxtF',r.gpu_temp!=null?r.gpu_temp+'°C':'-');
-      set('gpuUtilTxtF',r.gpu_util!=null?r.gpu_util+'%':'-');
-      if(r.gpu_mem_used!=null&&r.gpu_mem_total!=null){
-        set('gpuMemTxtF',Math.round(r.gpu_mem_used/1024)+' / '+Math.round(r.gpu_mem_total/1024)+' GB');
-      }
-      // 横幅第二行资源数值：CPU/内存/GPU利用率/温度/显存
-      const cpu=r.cpu!=null?Math.round(r.cpu)+'%':'-';
-      const mem=r.memory!=null?Math.round(r.memory)+'%':'-';
-      const gpuU=r.gpu_util!=null?Math.round(r.gpu_util)+'%':'-';
-      const gpuT=r.gpu_temp!=null?Math.round(r.gpu_temp)+'°C':'-';
-      let vram='-';
-      if(r.gpu_mem_used!=null&&r.gpu_mem_total!=null){
-        vram=Math.round(r.gpu_mem_used/1024)+'/'+Math.round(r.gpu_mem_total/1024)+'G';
-      }
-      set('resInline',`📊 CPU:${cpu} · 内存:${mem} · GPU:${gpuU} · ${gpuT} · 显存:${vram}`);
+    const lv=jLive&&jLive.live;
+    const set=(id,v)=>{const el=$(id);if(el)el.textContent=v;};
+    set('cpuUseTxtF',r&&r.cpu!=null?r.cpu+'%':'-');
+    set('memUseTxtF',lv&&lv.ram_used_pct!=null?lv.ram_used_pct+'%':(r&&r.memory!=null?r.memory+'%':'-'));
+    set('gpuTempTxtF',r&&r.gpu_temp!=null?r.gpu_temp+'°C':'-');
+    set('gpuUtilTxtF',r&&r.gpu_util!=null?r.gpu_util+'%':'-');
+    let memGB='-';
+    if(lv&&lv.vram_total!=null&&lv.vram_free!=null){
+      memGB=Math.round((lv.vram_total-lv.vram_free)/1073741824)+' / '+Math.round(lv.vram_total/1073741824)+' GB';
+    } else if(r&&r.gpu_mem_used!=null&&r.gpu_mem_total!=null){
+      memGB=Math.round(r.gpu_mem_used/1024)+' / '+Math.round(r.gpu_mem_total/1024)+' GB';
     }
+    set('gpuMemTxtF',memGB);
+    // 横幅第二行资源仪表（复刻 ComfyUI 资源插件样式）：色块填充宽度=占比，2s 刷新
+    const gs=(id,pct,txt,color)=>{const g=$(id);if(!g)return;const bar=g.querySelector('i');const em=g.querySelector('em');
+      if(pct!=null){bar.style.width=Math.max(2,Math.min(100,pct))+'%';}else{bar.style.width='0%';}
+      if(txt!=null)em.textContent=txt;
+      if(color)bar.style.background=color;};
+    gs('gCpu',r&&r.cpu!=null?r.cpu:null,r&&r.cpu!=null?Math.round(r.cpu)+'%':'-');
+    const memP=lv&&lv.ram_used_pct!=null?lv.ram_used_pct:(r&&r.memory!=null?r.memory:null);
+    gs('gMem',memP,memP!=null?Math.round(memP)+'%':'-');
+    gs('gGpu',r&&r.gpu_util!=null?r.gpu_util:null,r&&r.gpu_util!=null?Math.round(r.gpu_util)+'%':'-');
+    let vramP=null,vramTxt='-';
+    if(lv&&lv.vram_total&&lv.vram_free!=null){
+      vramP=lv.vram_used_pct;
+      vramTxt=Math.round((lv.vram_total-lv.vram_free)/1073741824)+'/'+Math.round(lv.vram_total/1073741824)+'G';
+    } else if(r&&r.gpu_mem_used!=null&&r.gpu_mem_total!=null){
+      vramP=r.gpu_mem_used/r.gpu_mem_total*100;
+      vramTxt=Math.round(r.gpu_mem_used/1024)+'/'+Math.round(r.gpu_mem_total/1024)+'G';
+    }
+    gs('gVram',vramP,vramTxt);
+    const tP=r&&r.gpu_temp!=null?r.gpu_temp:null;
+    const tColor=tP==null?null:(tP>=85?'#e03131':tP>=70?'#f59e0b':'#2f9e44');
+    gs('gTemp',tP,tP!=null?Math.round(tP)+'°':'-',tColor);
   }catch(e){}
   // 任务状态（横幅下进度条 + 任务面板当前任务）
   try{
@@ -3646,27 +4677,49 @@ async function loadHistImgs(){
     const j=await fetchJSON('local_images',8000);
     const imgs=(j&&j.images)||[];
     if(!imgs.length){box.innerHTML='<div style="color:var(--dim);font-size:12px;padding:8px 0">暂无本地图片</div>';return;}
-    // 弹窗浏览列表 = 历史面板全部图片 URL（支持左右切换）
-    _histImgUrls=imgs.map(im=>API+'output/'+encodeURIComponent(im.name));
-    // 网格缩略图（本地全部图片，点击选插入位置）
-    box.innerHTML=imgs.map((im,i)=>{
-      const url=_histImgUrls[i];
+    // 弹窗浏览列表 = 历史面板全部图片/视频 URL（支持左右切换）；音频不进弹窗（自带播放器）
+    _histImgUrls=imgs.filter(im=>im.kind!=='audio').map(im=>API+'output/'+encodeURIComponent(im.name));
+    let _mediaIdx=0;
+    // 网格缩略图（本地全部媒体，点击选插入位置）
+    box.innerHTML=imgs.map((im)=>{
+      const url=API+'output/'+encodeURIComponent(im.name);
       const isVid=im.kind==='video';
-      const thumb=isVid
-        ? `<video src="${url}" muted preload="metadata" style="width:56px;height:56px;object-fit:cover;border-radius:4px;flex-shrink:0;cursor:pointer" title="点击弹窗播放" onclick="openImgModal('${url}', _histImgUrls, ${i})"></video>`
-        : `<img src="${url}" style="width:56px;height:56px;object-fit:cover;border-radius:4px;flex-shrink:0;cursor:pointer" title="点击放大" onclick="openImgModal('${url}', _histImgUrls, ${i})">`;
-      const btns=isVid
-        ? `<button class="task-del" style="font-size:11px;padding:2px 6px" onclick="histDelFile('${im.name}')">🗑</button>`
-        : `<button class="gray" style="font-size:11px;padding:2px 6px" onclick="histFill('${im.name}','tpl')">→参考图</button>
+      const isAud=im.kind==='audio';
+      // [2026-10-26 老大令] 音频卡片照抄任务面板的紧凑样式（task-item + 🎵 图标块 + 30px 迷你播放条），
+      // 不再用全宽大白条播放器
+      if(isAud){
+        // 与任务面板一致：标题=歌词，meta=时间·[模板]·文件名
+        const ttl=(im.prompt||'').replace(/</g,'&lt;')||im.name.replace(/</g,'&lt;');
+        return `<div class="task-item">
+          <div class="task-thumb" style="display:flex;align-items:center;justify-content:center;font-size:26px">🎵</div>
+          <div class="task-info">
+            <div class="task-prompt">🎵 ${ttl}</div>
+            <div class="task-meta">${im.ts}${im.tpl?' · ['+im.tpl.replace(/\.json$/,'')+']':''} · ${im.name.replace(/</g,'&lt;')}</div>
+            <audio controls preload="none" src="${url}" style="width:100%;height:30px;margin-top:4px"></audio>
+          </div>
+          <button class="task-del" onclick="histDelFile('${im.name}')">🗑</button>
+        </div>`;
+      }
+      let thumb,btns;
+      {
+        if(isVid){
+          thumb=`<video src="${url}" muted preload="metadata" style="width:56px;height:56px;object-fit:cover;border-radius:4px;flex-shrink:0;cursor:pointer" title="点击弹窗播放" onclick="openImgModal('${url}', _histImgUrls, ${_mediaIdx})"></video>`;
+          btns=`<button class="task-del" style="font-size:11px;padding:2px 6px" onclick="histDelFile('${im.name}')">🗑</button>`;
+        }else{
+          thumb=`<img src="${url}" style="width:56px;height:56px;object-fit:cover;border-radius:4px;flex-shrink:0;cursor:pointer" title="点击放大" onclick="openImgModal('${url}', _histImgUrls, ${_mediaIdx})">`;
+          btns=`<button class="gray" style="font-size:11px;padding:2px 6px" onclick="histFill('${im.name}','tpl')">→参考图</button>
             <button class="gray" style="font-size:11px;padding:2px 6px" onclick="histFill('${im.name}','rev')">→反推</button>
             <button class="gray" style="font-size:11px;padding:2px 6px" onclick="histFill('${im.name}','vidFrame')">→首帧</button>
             <button class="gray" style="font-size:11px;padding:2px 6px" onclick="histFill('${im.name}','vidLast')">→尾帧</button>
             <button class="task-del" style="font-size:11px;padding:2px 6px" onclick="histDelFile('${im.name}')">🗑</button>`;
+        }
+        _mediaIdx++;
+      }
       return `<div style="display:flex;align-items:center;gap:8px;border:1px solid var(--border);border-radius:6px;padding:6px">
         ${thumb}
         <div style="flex:1;min-width:0">
           <div style="font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${im.name}</div>
-          <div style="font-size:10px;color:var(--dim)">${im.ts}${isVid?' 🎬':''}</div>
+          <div style="font-size:10px;color:var(--dim)">${im.ts}${isVid?' 🎬':(isAud?' 🎵':'')}</div>
           <div style="display:flex;gap:4px;margin-top:4px">${btns}</div>
         </div>
       </div>`;
@@ -3715,6 +4768,77 @@ async function histDel(id,taskId){
   loadHistImgs();
   loadTasks();
 }
+// ── [2026-10-26] 图片放大层缩放：滚轮锚点缩放 + 拖动平移 + 双击复位 ──
+// 与 /preview 预览页同一套手感；100% = 适应窗口，点「1:1」才按原始像素显示。
+let _zS=1, _zTx=0, _zTy=0;   // _zS: 相对"适应窗口"尺寸的倍数；_zTx/_zTy: 屏幕像素平移
+function _imgZoomApply(){
+  $('imgModalImg').style.transform='translate('+_zTx+'px,'+_zTy+'px) scale('+_zS+')';
+  $('imgZoomPct').textContent=Math.round(_zS*100)+'%';
+}
+function _imgZoomReset(){
+  _zS=1; _zTx=0; _zTy=0;
+  const img=$('imgModalImg');
+  if(img) img.style.transform='';
+  const p=$('imgZoomPct');
+  if(p) p.textContent='100%';
+}
+function _imgZoomAt(ns, cx, cy){
+  const img=$('imgModalImg');
+  if(!img || !img.naturalWidth) return;
+  ns=Math.min(10, Math.max(0.1, ns));
+  const r=img.getBoundingClientRect();
+  if(cx===undefined){ cx=r.left+r.width/2; cy=r.top+r.height/2; }
+  const rcx=r.left+r.width/2, rcy=r.top+r.height/2;
+  // 逆向还原"未变换的布局中心"：变换后的中心 = 布局中心 + 平移量
+  const lcx=rcx-_zTx, lcy=rcy-_zTy;
+  const k=ns/_zS;
+  // 保持鼠标下的那个像素不动
+  _zTx = cx - (cx-rcx)*k - lcx;
+  _zTy = cy - (cy-rcy)*k - lcy;
+  _zS = ns;
+  _imgZoomApply();
+}
+let _zDrag=false, _zLx=0, _zLy=0;
+function _imgZoomBind(){
+  const zi=$('imgModalImg');
+  zi.addEventListener('wheel', (e)=>{
+    if($('imgModal').style.display!=='block') return;
+    e.preventDefault(); e.stopPropagation();
+    _imgZoomAt(e.deltaY<0 ? _zS*1.18 : _zS/1.18, e.clientX, e.clientY);
+  }, {passive:false});
+  zi.addEventListener('pointerdown', (e)=>{
+    if($('imgModal').style.display!=='block' || e.isPrimary===false) return;
+    _zDrag=true; _zLx=e.clientX; _zLy=e.clientY;
+    zi.style.cursor='grabbing';
+    try{ zi.setPointerCapture(e.pointerId); }catch(_){}
+  });
+  zi.addEventListener('pointermove', (e)=>{
+    if(!_zDrag) return;
+    _zTx+=e.clientX-_zLx; _zTy+=e.clientY-_zLy;
+    _zLx=e.clientX; _zLy=e.clientY;
+    _imgZoomApply();
+  });
+  const endDrag=()=>{ if(!_zDrag)return; _zDrag=false; zi.style.cursor='grab'; };
+  zi.addEventListener('pointerup', endDrag);
+  zi.addEventListener('pointercancel', endDrag);
+  zi.addEventListener('dblclick', (e)=>{
+    e.preventDefault(); e.stopPropagation();
+    if(_zS>1.02){ _imgZoomReset(); } else { _imgZoomAt(2.2, e.clientX, e.clientY); }
+  });
+  $('imgZoomIn').onclick=(e)=>{ e.stopPropagation(); _imgZoomAt(_zS*1.25); };
+  $('imgZoomOut').onclick=(e)=>{ e.stopPropagation(); _imgZoomAt(_zS/1.25); };
+  $('imgZoomFit').onclick=(e)=>{ e.stopPropagation(); _imgZoomReset(); };
+  $('imgZoomReal').onclick=(e)=>{
+    e.stopPropagation();
+    if(!zi.naturalWidth || !zi.offsetWidth) return;
+    _imgZoomAt(zi.naturalWidth/zi.offsetWidth);   // 原始像素 1:1
+  };
+  $('imgModalClose').onclick=(e)=>{
+    e.stopPropagation();
+    $('imgModal').style.display='none';
+    _imgZoomReset();
+  };
+}
 // 网页内图片放大弹窗（生成结果图 + 任务历史缩略图共用，支持左右切换）
 let _modalList=[];  // 当前弹窗图片 URL 列表
 let _modalIdx=0;    // 当前索引
@@ -3741,13 +4865,25 @@ function openImgModal(src,list,idx){
 function _renderModal(){
   const src=_modalList[_modalIdx]||'';
   const isVid=/\.(mp4|mov|webm)(\?|#|$)/i.test(src);
-  $('imgModalImg').style.display=isVid?'none':'block';
+  const isAud=/\.(mp3|wav|flac|ogg|m4a)(\?|#|$)/i.test(src);
+  $('imgModalImg').style.display=(isVid||isAud)?'none':'block';
+  // 视频/音频不参与图片缩放；切图时缩放状态归位（否则上一张的倍数会套到下一张）
+  $('imgModalZoomBar').style.display=(isVid||isAud)?'none':'flex';
+  _imgZoomReset();
   $('imgModalVid').style.display=isVid?'block':'none';
+  $('imgModalAud').style.display=isAud?'block':'none';
   if(isVid){
+    $('imgModalAud').pause(); $('imgModalAud').removeAttribute('src');
     $('imgModalVid').src=src; $('imgModalVid').play();
     $('imgModalLink').textContent='🔗 在新窗口打开视频 ↗';
+  }else if(isAud){
+    $('imgModalVid').pause(); $('imgModalVid').removeAttribute('src');
+    $('imgModalAud').src=src; $('imgModalAud').play();
+    $('imgModalLink').textContent='🔗 在新窗口打开歌曲 ↗';
   }else{
-    $('imgModalVid').pause(); $('imgModalImg').src=src;
+    $('imgModalVid').pause(); $('imgModalVid').removeAttribute('src');
+    $('imgModalAud').pause(); $('imgModalAud').removeAttribute('src');
+    $('imgModalImg').src=src;
     $('imgModalLink').textContent='🔗 在新窗口打开原图 ↗';
   }
   $('imgModalLink').href=src;
@@ -3764,15 +4900,21 @@ document.addEventListener('keydown',e=>{
   if($('imgModal').style.display!=='block')return;
   if(e.key==='ArrowLeft')_modalPrev();
   else if(e.key==='ArrowRight')_modalNext();
-  else if(e.key==='Escape')$('imgModal').style.display='none';
+  else if(e.key==='Escape'){$('imgModal').style.display='none';_imgZoomReset();}
 });
+_imgZoomBind();
 // 图片点击放大（阻止冒泡到外层 <a target="_blank">，避免同时打开新窗口）
 $('imgOut').onclick=(e)=>{
   e.preventDefault();
   e.stopPropagation();
   openImgModal($('imgOut').src);
 };
-$('imgModal').onclick=()=>{$('imgModal').style.display='none';};
+// [2026-10-26] 只有点黑边空白才关闭；点图片/视频/音频本身不关（否则拖动、双击缩放会误关）
+$('imgModal').onclick=(e)=>{
+  if(e.target===$('imgModalImg')||e.target===$('imgModalVid')||e.target===$('imgModalAud'))return;
+  $('imgModal').style.display='none';
+  _imgZoomReset();
+};
 // [2026-08-21] 新窗口打开：本地参考图是 dataURL，Chrome 在新标签打开 data: URL 会被拦成 about:blank#blocked
 // → 转 blob URL 打开；若仍被拦(弹窗拦截)则下载兜底。服务器 URL(/output /clip)走默认 target=_blank 正常。
 $('imgModalLink').onclick=(e)=>{
@@ -3816,18 +4958,25 @@ async function loadTasks(){
     }
     list.innerHTML=j.tasks.map((t)=>{
       const url=API+'output/'+encodeURIComponent(t.task_id);
-      const icon=t.type==='image'?'🖼️':'🎬';
+      const icon=t.type==='image'?'🖼️':(t.type==='audio'?'🎵':'🎬');
       const isVid=t.type==='video';
+      const isAud=t.type==='audio';
       // 缩略图索引：_modalList 含全部成功任务（含视频），按编码名精确匹配，避免"点谁都打开第1个"
       const mi=_modalList.findIndex(u=>u.split('/').pop()===encodeURIComponent(t.task_id));
       const mIdx=mi>=0?mi:0;
       const thumb=t.ok
-        ? (isVid
+        ? (isAud
+            ? `<div class="task-thumb" style="display:flex;align-items:center;justify-content:center;font-size:26px;cursor:pointer" title="点击弹窗播放" onclick="openImgModal('${url}', _modalList, ${mIdx})">🎵</div>`
+            : (isVid
             ? `<video src="${url}" muted preload="metadata" style="width:56px;height:56px;object-fit:cover;border-radius:4px;flex-shrink:0;cursor:pointer" title="点击弹窗播放" onclick="openImgModal('${url}', _modalList, ${mIdx})"></video>`
-            : `<img src="${url}" style="width:56px;height:56px;object-fit:cover;border-radius:4px;flex-shrink:0;cursor:pointer" title="点击放大" onclick="openImgModal('${url}', _modalList, ${mIdx})" onerror="this.style.display='none'">`)
+            : `<img src="${url}" style="width:56px;height:56px;object-fit:cover;border-radius:4px;flex-shrink:0;cursor:pointer" title="点击放大" onclick="openImgModal('${url}', _modalList, ${mIdx})" onerror="this.style.display='none'">`))
         : '<div class="task-thumb" style="display:flex;align-items:center;justify-content:center;color:var(--bad)">!</div>';
-      // 图片任务：与历史面板一致提供插入按钮（视频不可作参考图/帧，不提供）
-      const insBtns=(t.ok&&!isVid)
+      // 歌曲内嵌迷你播放器（不点弹窗也能直接放）
+      const audPlayer=isAud
+        ? `<audio controls preload="none" src="${url}" style="width:100%;height:30px;margin-top:4px"></audio>`
+        : '';
+      // 图片任务：与历史面板一致提供插入按钮（视频/歌曲不可作参考图/帧，不提供）
+      const insBtns=(t.ok&&t.type==='image')
         ? `<div style="display:flex;gap:4px;margin-top:4px">
             <button class="gray" style="font-size:11px;padding:2px 6px" onclick="histFill('${t.task_id}','tpl')">→参考图</button>
             <button class="gray" style="font-size:11px;padding:2px 6px" onclick="histFill('${t.task_id}','rev')">→反推</button>
@@ -3840,6 +4989,7 @@ async function loadTasks(){
         <div class="task-info">
           <div class="task-prompt">${icon} ${t.prompt.replace(/</g,'&lt;')}</div>
           <div class="task-meta">${t.ts} · ${t.tpl?'['+t.tpl.replace(/\.json$/,'')+'] ':''}${t.ok?t.task_id:'失败'+(t.error?' '+t.error:'')}</div>
+          ${audPlayer}
           ${insBtns}
         </div>
         <button class="task-del" onclick="delTask('${t.id}')">🗑</button>
@@ -4329,6 +5479,10 @@ def main():
         sys.exit(0)  # 已有实例，正常退出
     # 加载持久化的任务历史（重启不丢失）
     _load_tasks()
+    # 加载上游原名映射（历史交付链接靠它才能长期打开）
+    _load_xdn_alias()
+    # 加载出歌任务台账（重启后旧 prompt_id 仍能查到结果）
+    _load_audio_jobs()
     # 加载提示词历史（服务器端共享）
     _load_prompt_hist()
     # 启动监视
