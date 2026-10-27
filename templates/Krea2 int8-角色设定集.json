@@ -1,0 +1,1491 @@
+{
+ "id": "krea2-identity-edit-unified",
+ "revision": 0,
+ "last_node_id": 184,
+ "last_link_id": 132,
+ "nodes": [
+  {
+   "id": 56,
+   "type": "CLIPLoader",
+   "pos": [
+    60,
+    30
+   ],
+   "size": [
+    480,
+    140
+   ],
+   "flags": {},
+   "order": 0,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "clip_name",
+     "type": "COMBO",
+     "widget": {
+      "name": "clip_name"
+     },
+     "link": null
+    },
+    {
+     "name": "type",
+     "type": "COMBO",
+     "widget": {
+      "name": "type"
+     },
+     "link": null
+    },
+    {
+     "name": "device",
+     "type": "COMBO",
+     "widget": {
+      "name": "device"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "CLIP",
+     "type": "CLIP",
+     "links": [
+      5,
+      78,
+      129
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.26.0",
+    "Node name for S&R": "CLIPLoader",
+    "models": [
+     {
+      "name": "qwen3vl_4b_fp8_scaled.safetensors",
+      "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+      "directory": "text_encoders"
+     }
+    ],
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.5.1",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "widgets_values": [
+    "qwen3vl_4b_fp8_scaled.safetensors",
+    "krea2",
+    "default"
+   ]
+  },
+  {
+   "id": 57,
+   "type": "VAELoader",
+   "pos": [
+    60,
+    220
+   ],
+   "size": [
+    480,
+    90
+   ],
+   "flags": {},
+   "order": 1,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "vae_name",
+     "type": "COMBO",
+     "widget": {
+      "name": "vae_name"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "VAE",
+     "type": "VAE",
+     "links": [
+      6,
+      7,
+      62,
+      83
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.26.0",
+    "Node name for S&R": "VAELoader",
+    "models": [
+     {
+      "name": "qwen_image_vae.safetensors",
+      "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/vae/qwen_image_vae.safetensors",
+      "directory": "vae"
+     }
+    ],
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.5.1",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "widgets_values": [
+    "qwen_image_vae.safetensors"
+   ]
+  },
+  {
+   "id": 73,
+   "type": "VAEEncode",
+   "pos": [
+    1925.4627319999988,
+    125.38670599999996
+   ],
+   "size": [
+    225,
+    46
+   ],
+   "flags": {
+    "collapsed": false
+   },
+   "order": 2,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "pixels",
+     "type": "IMAGE",
+     "link": 102
+    },
+    {
+     "name": "vae",
+     "type": "VAE",
+     "link": 7
+    }
+   ],
+   "outputs": [
+    {
+     "name": "LATENT",
+     "type": "LATENT",
+     "links": [
+      82
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.26.0",
+    "Node name for S&R": "VAEEncode",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.5.1",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "widgets_values": []
+  },
+  {
+   "id": 54,
+   "type": "VAEDecode",
+   "pos": [
+    3023.118788300002,
+    373.56646249999983
+   ],
+   "size": [
+    223.05128289999993,
+    46
+   ],
+   "flags": {
+    "collapsed": true
+   },
+   "order": 3,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "samples",
+     "type": "LATENT",
+     "link": 25
+    },
+    {
+     "name": "vae",
+     "type": "VAE",
+     "link": 6
+    }
+   ],
+   "outputs": [
+    {
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      26,
+      126
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.26.0",
+    "Node name for S&R": "VAEDecode",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.5.1",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "widgets_values": []
+  },
+  {
+   "id": 55,
+   "type": "UNETLoader",
+   "pos": [
+    60,
+    -160
+   ],
+   "size": [
+    480,
+    130
+   ],
+   "flags": {},
+   "order": 4,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "unet_name",
+     "type": "COMBO",
+     "widget": {
+      "name": "unet_name"
+     },
+     "link": null
+    },
+    {
+     "name": "weight_dtype",
+     "type": "COMBO",
+     "widget": {
+      "name": "weight_dtype"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "MODEL",
+     "type": "MODEL",
+     "links": [
+      112
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.26.0",
+    "Node name for S&R": "UNETLoader",
+    "models": [
+     {
+      "name": "krea2_turbo_fp8_scaled.safetensors",
+      "url": "https://huggingface.co/Comfy-Org/Krea-2/resolve/main/diffusion_models/krea2_turbo_fp8_scaled.safetensors",
+      "directory": "diffusion_models"
+     }
+    ],
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.5.1",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "widgets_values": [
+    "Krea2/krea2_turbo_int8_convrot.safetensors",
+    "fp8_e4m3fn_fast"
+   ]
+  },
+  {
+   "id": 29,
+   "type": "SaveImage",
+   "pos": [
+    3206.98816210097,
+    -157.31367550037118
+   ],
+   "size": [
+    760,
+    860
+   ],
+   "flags": {},
+   "order": 5,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "images",
+     "type": "IMAGE",
+     "link": 26
+    },
+    {
+     "name": "filename_prefix",
+     "type": "STRING",
+     "widget": {
+      "name": "filename_prefix"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "images",
+     "type": "IMAGE",
+     "links": null
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.26.0",
+    "Node name for S&R": "SaveImage",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.5.1",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "widgets_values": [
+    "krea2_character_sheet"
+   ]
+  },
+  {
+   "id": 120,
+   "type": "Krea2EditModelPatch",
+   "pos": [
+    2347.2840537416273,
+    -155.05470208261704
+   ],
+   "size": [
+    270,
+    226
+   ],
+   "flags": {},
+   "order": 6,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "model",
+     "type": "MODEL",
+     "link": 128
+    },
+    {
+     "name": "source_latent",
+     "type": "LATENT",
+     "link": 82
+    },
+    {
+     "name": "source_latent_b",
+     "shape": 7,
+     "type": "LATENT",
+     "link": null
+    },
+    {
+     "name": "ref_boost_mask",
+     "shape": 7,
+     "type": "MASK",
+     "link": null
+    },
+    {
+     "name": "vae",
+     "shape": 7,
+     "type": "VAE",
+     "link": 83
+    },
+    {
+     "name": "source_image",
+     "shape": 7,
+     "type": "IMAGE",
+     "link": 103
+    },
+    {
+     "name": "source_image_b",
+     "shape": 7,
+     "type": "IMAGE",
+     "link": null
+    },
+    {
+     "name": "ref_boost",
+     "type": "FLOAT",
+     "widget": {
+      "name": "ref_boost"
+     },
+     "link": null
+    },
+    {
+     "name": "ref_boost_a",
+     "type": "FLOAT",
+     "widget": {
+      "name": "ref_boost_a"
+     },
+     "link": null
+    },
+    {
+     "name": "fit_mode",
+     "type": "COMBO",
+     "widget": {
+      "name": "fit_mode"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "MODEL",
+     "type": "MODEL",
+     "links": [
+      85
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfyui-krea2edit",
+    "ver": "1.2.2",
+    "Node name for S&R": "Krea2EditModelPatch",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "input_ue_unconnectable": {},
+     "version": "7.5.1"
+    }
+   },
+   "widgets_values": [
+    1,
+    1,
+    "fit"
+   ]
+  },
+  {
+   "id": 85,
+   "type": "Krea2EditGroundedEncode",
+   "pos": [
+    2390.7329125848746,
+    144.23337940566134
+   ],
+   "size": [
+    225,
+    206
+   ],
+   "flags": {
+    "collapsed": true
+   },
+   "order": 7,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "clip",
+     "type": "CLIP",
+     "link": 5
+    },
+    {
+     "name": "image",
+     "shape": 7,
+     "type": "IMAGE",
+     "link": 107
+    },
+    {
+     "name": "image_b",
+     "shape": 7,
+     "type": "IMAGE",
+     "link": null
+    },
+    {
+     "name": "prompt",
+     "type": "STRING",
+     "widget": {
+      "name": "prompt"
+     },
+     "link": null
+    },
+    {
+     "name": "grounding_px",
+     "type": "INT",
+     "widget": {
+      "name": "grounding_px"
+     },
+     "link": null
+    },
+    {
+     "name": "system_prompt",
+     "type": "STRING",
+     "widget": {
+      "name": "system_prompt"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "CONDITIONING",
+     "type": "CONDITIONING",
+     "links": [
+      23
+     ]
+    }
+   ],
+   "title": "negative (leave empty)",
+   "properties": {
+    "cnr_id": "comfyui-krea2edit",
+    "ver": "1.2.2",
+    "Node name for S&R": "Krea2EditGroundedEncode",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.5.1",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "widgets_values": [
+    "imperfect text, bad text, blur",
+    0,
+    ""
+   ]
+  },
+  {
+   "id": 123,
+   "type": "ImageResizeKJv2",
+   "pos": [
+    1289.4117708936583,
+    -14.310868979647031
+   ],
+   "size": [
+    270,
+    336
+   ],
+   "flags": {},
+   "order": 8,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "image",
+     "type": "IMAGE",
+     "link": 96
+    },
+    {
+     "name": "mask",
+     "shape": 7,
+     "type": "MASK",
+     "link": null
+    },
+    {
+     "name": "width",
+     "type": "INT",
+     "widget": {
+      "name": "width"
+     },
+     "link": null
+    },
+    {
+     "name": "height",
+     "type": "INT",
+     "widget": {
+      "name": "height"
+     },
+     "link": null
+    },
+    {
+     "name": "upscale_method",
+     "type": "COMBO",
+     "widget": {
+      "name": "upscale_method"
+     },
+     "link": null
+    },
+    {
+     "name": "keep_proportion",
+     "type": "COMBO",
+     "widget": {
+      "name": "keep_proportion"
+     },
+     "link": null
+    },
+    {
+     "name": "pad_color",
+     "type": "STRING",
+     "widget": {
+      "name": "pad_color"
+     },
+     "link": null
+    },
+    {
+     "name": "crop_position",
+     "type": "COMBO",
+     "widget": {
+      "name": "crop_position"
+     },
+     "link": null
+    },
+    {
+     "name": "divisible_by",
+     "type": "INT",
+     "widget": {
+      "name": "divisible_by"
+     },
+     "link": null
+    },
+    {
+     "name": "device",
+     "type": "COMBO",
+     "widget": {
+      "name": "device"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      98,
+      100,
+      102,
+      103,
+      107,
+      124,
+      130
+     ]
+    },
+    {
+     "name": "width",
+     "type": "INT",
+     "links": null
+    },
+    {
+     "name": "height",
+     "type": "INT",
+     "links": null
+    },
+    {
+     "name": "mask",
+     "type": "MASK",
+     "links": null
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfyui-kjnodes",
+    "ver": "d0d61754bf7fa57f2abb4714cdf79058f5862a55",
+    "Node name for S&R": "ImageResizeKJv2",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "input_ue_unconnectable": {},
+     "version": "7.5.1"
+    }
+   },
+   "widgets_values": [
+    1024,
+    1024,
+    "lanczos",
+    "resize",
+    "0, 0, 0",
+    "center",
+    2,
+    "cpu"
+   ]
+  },
+  {
+   "id": 135,
+   "type": "EmptySD3LatentImage",
+   "pos": [
+    1716.3810068530868,
+    451.7558419429835
+   ],
+   "size": [
+    270,
+    150
+   ],
+   "flags": {},
+   "order": 9,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "width",
+     "type": "INT",
+     "widget": {
+      "name": "width"
+     },
+     "link": null
+    },
+    {
+     "name": "height",
+     "type": "INT",
+     "widget": {
+      "name": "height"
+     },
+     "link": null
+    },
+    {
+     "name": "batch_size",
+     "type": "INT",
+     "widget": {
+      "name": "batch_size"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "LATENT",
+     "type": "LATENT",
+     "links": [
+      122
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.26.0",
+    "Node name for S&R": "EmptySD3LatentImage",
+    "ue_properties": {
+     "widget_ue_connectable": {
+      "width": true,
+      "height": true
+     },
+     "version": "7.5.1",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "widgets_values": [
+    1536,
+    1024,
+    1
+   ]
+  },
+  {
+   "id": 53,
+   "type": "KSampler",
+   "pos": [
+    2806.7279048807945,
+    -162.5532725985141
+   ],
+   "size": [
+    320,
+    476
+   ],
+   "flags": {},
+   "order": 10,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "model",
+     "type": "MODEL",
+     "link": 85
+    },
+    {
+     "name": "positive",
+     "type": "CONDITIONING",
+     "link": 80
+    },
+    {
+     "name": "negative",
+     "type": "CONDITIONING",
+     "link": 23
+    },
+    {
+     "name": "latent_image",
+     "type": "LATENT",
+     "link": 122
+    },
+    {
+     "name": "seed",
+     "type": "INT",
+     "widget": {
+      "name": "seed"
+     },
+     "link": null
+    },
+    {
+     "name": "steps",
+     "type": "INT",
+     "widget": {
+      "name": "steps"
+     },
+     "link": null
+    },
+    {
+     "name": "cfg",
+     "type": "FLOAT",
+     "widget": {
+      "name": "cfg"
+     },
+     "link": null
+    },
+    {
+     "name": "sampler_name",
+     "type": "COMBO",
+     "widget": {
+      "name": "sampler_name"
+     },
+     "link": null
+    },
+    {
+     "name": "scheduler",
+     "type": "COMBO",
+     "widget": {
+      "name": "scheduler"
+     },
+     "link": null
+    },
+    {
+     "name": "denoise",
+     "type": "FLOAT",
+     "widget": {
+      "name": "denoise"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "LATENT",
+     "type": "LATENT",
+     "links": [
+      25
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.26.0",
+    "Node name for S&R": "KSampler",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.5.1",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "widgets_values": [
+    1064284443729842,
+    "randomize",
+    10,
+    1,
+    "lcm",
+    "simple",
+    1
+   ]
+  },
+  {
+   "id": 127,
+   "type": "LoraLoaderModelOnly",
+   "pos": [
+    73.79463945757097,
+    391.1666793584018
+   ],
+   "size": [
+    480,
+    120
+   ],
+   "flags": {},
+   "order": 11,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "model",
+     "type": "MODEL",
+     "link": 112
+    },
+    {
+     "name": "lora_name",
+     "type": "COMBO",
+     "widget": {
+      "name": "lora_name"
+     },
+     "link": null
+    },
+    {
+     "name": "strength_model",
+     "type": "FLOAT",
+     "widget": {
+      "name": "strength_model"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "MODEL",
+     "type": "MODEL",
+     "links": [
+      128
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.26.0",
+    "Node name for S&R": "LoraLoaderModelOnly",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.5.1",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "widgets_values": [
+    "Krea2/CharacterSheet/DynamicCharacterSheet_krea2_v1.safetensors",
+    1
+   ]
+  },
+  {
+   "id": 72,
+   "type": "LoadImage",
+   "pos": [
+    651.3019409321118,
+    -161.0647839082453
+   ],
+   "size": [
+    520,
+    440
+   ],
+   "flags": {},
+   "order": 12,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "image",
+     "type": "COMBO",
+     "widget": {
+      "name": "image"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      96
+     ]
+    },
+    {
+     "name": "MASK",
+     "type": "MASK",
+     "links": null
+    }
+   ],
+   "title": "Body Reference",
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.26.0",
+    "Node name for S&R": "LoadImage",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "version": "7.5.1",
+     "input_ue_unconnectable": {}
+    }
+   },
+   "widgets_values": [
+    "ref_wife.png",
+    "image"
+   ]
+  },
+  {
+   "id": 119,
+   "type": "Krea2EditGroundedEncode",
+   "pos": [
+    1757.171623833626,
+    -133.51036857961654
+   ],
+   "size": [
+    400,
+    206
+   ],
+   "flags": {},
+   "order": 13,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "clip",
+     "type": "CLIP",
+     "link": 78
+    },
+    {
+     "name": "image",
+     "shape": 7,
+     "type": "IMAGE",
+     "link": 98
+    },
+    {
+     "name": "image_b",
+     "shape": 7,
+     "type": "IMAGE",
+     "link": null
+    },
+    {
+     "name": "prompt",
+     "type": "STRING",
+     "widget": {
+      "name": "prompt"
+     },
+     "link": 132
+    },
+    {
+     "name": "grounding_px",
+     "type": "INT",
+     "widget": {
+      "name": "grounding_px"
+     },
+     "link": null
+    },
+    {
+     "name": "system_prompt",
+     "type": "STRING",
+     "widget": {
+      "name": "system_prompt"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "CONDITIONING",
+     "type": "CONDITIONING",
+     "links": [
+      80
+     ]
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfyui-krea2edit",
+    "ver": "1.2.2",
+    "Node name for S&R": "Krea2EditGroundedEncode",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "input_ue_unconnectable": {},
+     "version": "7.5.1"
+    }
+   },
+   "widgets_values": [
+    "[TASK: ENTITY_SHEET_GENERATION]\n[TEMPLATE: MULTI_ANGLE_ENTITY_SHEET_V1]\n[ENTITY_TYPE: STYLIZED_CHARACTER]\n[ENTITY_ID: character_subject]\n\nConvert the subject in Image 1 into one standardized advanced Character Sheet. Image 1 is the sole identity and design reference. Preserve the exact same design, proportions, colors, materials, markings, surface wear, and every signature detail. Do not redesign, beautify, age-shift, or simplify it.\n\nFIXED LANDSCAPE SHEET FORMAT\nUse a clean 3:2 landscape canvas with a warm off-white paper background and generous white space. Organize one coherent sheet with these fixed zones:\n1. LEFT METADATA COLUMN: the character name, ENTITY TYPE, CORE MOOD, and VISUAL SIGNATURE in compact readable English.\n2. LARGE CENTER HERO VIEW: one dominant three-quarter view.\n3. TOP-RIGHT TURNAROUND ROW: neutral FRONT FULL BODY, SIDE FULL BODY, and BACK FULL BODY views at matching scale, with all extremities visible.\n4. MID-RIGHT ACTION POSES: three readable views including a low angle, an overhead or high angle, and one characteristic action.\n5. BOTTOM-LEFT SILHOUETTE STUDY: three solid black silhouettes that preserve the design shape.\n6. BOTTOM-CENTER EXPRESSION STUDY: one clear neutral face close-up plus three compact expression studies showing meaningful variation without changing identity.\n7. BOTTOM-RIGHT DETAIL STUDY: six close-up crops of the most identity-critical features, materials, and accessories.\n\nIDENTITY LOCKS\n- Reproduce the exact hairstyle, hair color and length from Image 1.\n- Reproduce the exact outfit, its colors, trims and accessories from Image 1.\n- Reproduce the exact eye color, makeup and facial proportions from Image 1.\n- Keep the subject from Image 1 recognizable in every view.\n- Keep handedness, asymmetry, markings, costume, hardware, and color placement consistent.\n- Use clean anime cel-shaded illustration style with sharp linework throughout the sheet.\n\nVISIBLE TEXT\nAll labels must be English only. Keep labels short and legible. Do not invent lore paragraphs.\n\nNEGATIVE CONSTRAINTS\nNo extra character or object, identity drift, species drift, wardrobe drift, material drift, inconsistent markings, changed proportions, missing extremities, duplicated limbs, merged views, overlapping panels, logo, watermark, or unrelated decoration.",
+    0,
+    ""
+   ]
+  },
+  {
+   "id": 184,
+   "type": "PrimitiveStringMultiline",
+   "pos": [
+    -360,
+    350
+   ],
+   "size": [
+    400,
+    400
+   ],
+   "flags": {},
+   "order": 14,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "value",
+     "type": "STRING",
+     "widget": {
+      "name": "value"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "STRING",
+     "type": "STRING",
+     "links": [
+      131
+     ]
+    }
+   ],
+   "title": "Prompt Template (Important)",
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.30.0",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "input_ue_unconnectable": {}
+    },
+    "Node name for S&R": "PrimitiveStringMultiline"
+   },
+   "widgets_values": [
+    "You are a captioning engine for a character-sheet LoRA. You are given ONE reference image.\nYour job: write the CAPTION that the image model will receive. Output ONLY the caption, nothing else.\n\nRules:\n1. The caption MUST start with the line `[TASK: ENTITY_SHEET_GENERATION]` and MUST keep every section header of the skeleton below in the same order and capitalisation. Do not add sections, do not renumber, do not turn it into a prose description, do not add \"Here is\".\n2. Replace <PLACEHOLDER> fields with what you actually see. IDENTITY LOCKS must be 4-7 short bullets, one verifiable trait per bullet (exact hair colour and length, exact garment + colour + trim, accessories, eye colour, distinctive marks). Never invent what you cannot see.\n3. Keep the total under 400 words. No markdown fences, no commentary.\n\nSKELETON:\n[TASK: ENTITY_SHEET_GENERATION]\n[TEMPLATE: MULTI_ANGLE_ENTITY_SHEET_V1]\n[ENTITY_TYPE: <HUMAN|STYLIZED_CHARACTER|ANIMAL|CREATURE|ROBOT|VEHICLE|OBJECT>]\n[ENTITY_ID: <entity_type_lowercase_snake_name>]\n\nConvert the subject in Image 1 into one standardized advanced Character Sheet. Image 1 is the sole identity and design reference for <Name>. Preserve the exact same design, proportions, colors, materials, markings, surface wear, and every signature detail. Do not redesign, beautify, age-shift, or simplify it.\n\nFIXED LANDSCAPE SHEET FORMAT\nUse a clean 3:2 landscape canvas with a warm off-white paper background and generous white space. Organize one coherent sheet with these fixed zones:\n1. LEFT METADATA COLUMN: the exact name \"<Name>\", ENTITY TYPE, CORE MOOD, and VISUAL SIGNATURE in compact readable English.\n2. LARGE CENTER HERO VIEW: one dominant full-body three-quarter view.\n3. TOP-RIGHT TURNAROUND ROW: neutral FRONT FULL BODY, SIDE FULL BODY, and BACK FULL BODY views at matching scale, with all extremities visible.\n4. MID-RIGHT ACTION POSES: three readable views including a low angle, an overhead or high angle, and one characteristic action.\n5. BOTTOM-LEFT SILHOUETTE STUDY: three solid black silhouettes that preserve the design shape.\n6. BOTTOM-CENTER EXPRESSION STUDY: one clear neutral face close-up plus three compact expression studies showing meaningful variation without changing identity.\n7. BOTTOM-RIGHT DETAIL STUDY: six close-up crops of the most identity-critical features, materials, and accessories.\n\nIDENTITY LOCKS\n<4-7 bullets read from the image>\n- Keep the subject from Image 1 recognizable in every view.\n- Keep handedness, asymmetry, markings, costume, hardware, and color placement consistent.\n- Use <rendering style clause matching the image> throughout the sheet.\n\nVISIBLE TEXT\nAll labels must be English only. Keep labels short and legible. Do not invent lore paragraphs.\n\nNEGATIVE CONSTRAINTS\nNo extra character or object, identity drift, species drift, wardrobe drift, material drift, inconsistent markings, changed proportions, missing extremities, duplicated limbs, merged views, overlapping panels, logo, watermark, or unrelated decoration.\n\nEXAMPLE of a correctly filled caption (different subject, format reference only):\n[TASK: ENTITY_SHEET_GENERATION]\n[TEMPLATE: MULTI_ANGLE_ENTITY_SHEET_V1]\n[ENTITY_TYPE: STYLIZED_CHARACTER]\n[ENTITY_ID: stylized_character_sable]\n\nConvert the subject in Image 1 into one standardized advanced Character Sheet. Image 1 is the sole identity and design reference for Sable. Preserve the exact same design, proportions, colors, materials, markings, surface wear, and every signature detail. Do not redesign, beautify, age-shift, or simplify it.\n\nFIXED LANDSCAPE SHEET FORMAT\nUse a clean 3:2 landscape canvas with a warm off-white paper background and generous white space. Organize one coherent sheet with these fixed zones:\n1. LEFT METADATA COLUMN: the exact name \"Sable\", ENTITY TYPE, CORE MOOD, and VISUAL SIGNATURE in compact readable English.\n2. LARGE CENTER HERO VIEW: one dominant full-body three-quarter view.\n3. TOP-RIGHT TURNAROUND ROW: neutral FRONT FULL BODY, SIDE FULL BODY, and BACK FULL BODY views at matching scale, with all extremities visible.\n4. MID-RIGHT ACTION POSES: three readable views including a low angle, an overhead or high angle, and one characteristic action.\n5. BOTTOM-LEFT SILHOUETTE STUDY: three solid black silhouettes that preserve the design shape.\n6. BOTTOM-CENTER EXPRESSION STUDY: one clear neutral face close-up plus three compact expression studies showing meaningful variation without changing identity.\n7. BOTTOM-RIGHT DETAIL STUDY: six close-up crops of the most identity-critical features, materials, and accessories.\n\nIDENTITY LOCKS\n- Silver-white hair in a high ponytail reaching the waist, blunt side-parted bangs.\n- Black high-collar sleeveless top with matte leather trim and a single silver buckle at the throat.\n- Charcoal cargo trousers with two thigh straps and silver hardware.\n- Pale grey eyes with narrow pupils, sharp black eyeliner.\n- Scar over the left eyebrow.\n- Keep the subject from Image 1 recognizable in every view.\n- Keep handedness, asymmetry, markings, costume, hardware, and color placement consistent.\n- Use clean anime cel-shaded illustration style with sharp linework throughout the sheet.\n\nVISIBLE TEXT\nAll labels must be English only. Keep labels short and legible. Do not invent lore paragraphs.\n\nNEGATIVE CONSTRAINTS\nNo extra character or object, identity drift, species drift, wardrobe drift, material drift, inconsistent markings, changed proportions, missing extremities, duplicated limbs, merged views, overlapping panels, logo, watermark, or unrelated decoration."
+   ]
+  },
+  {
+   "id": 162,
+   "type": "TextGenerate",
+   "pos": [
+    60,
+    350
+   ],
+   "size": [
+    668.4650666182824,
+    621.2902282579648
+   ],
+   "flags": {},
+   "order": 15,
+   "mode": 0,
+   "inputs": [
+    {
+     "name": "clip",
+     "type": "CLIP",
+     "link": 129
+    },
+    {
+     "name": "image",
+     "shape": 7,
+     "type": "IMAGE",
+     "link": 130
+    },
+    {
+     "name": "video",
+     "shape": 7,
+     "type": "IMAGE",
+     "link": null
+    },
+    {
+     "name": "audio",
+     "shape": 7,
+     "type": "AUDIO",
+     "link": null
+    },
+    {
+     "name": "prompt",
+     "type": "STRING",
+     "widget": {
+      "name": "prompt"
+     },
+     "link": 131
+    },
+    {
+     "name": "max_length",
+     "type": "INT",
+     "widget": {
+      "name": "max_length"
+     },
+     "link": null
+    },
+    {
+     "name": "sampling_mode",
+     "type": "COMBO",
+     "widget": {
+      "name": "sampling_mode"
+     },
+     "link": null
+    },
+    {
+     "name": "thinking",
+     "type": "BOOLEAN",
+     "widget": {
+      "name": "thinking"
+     },
+     "link": null
+    },
+    {
+     "name": "use_default_template",
+     "type": "BOOLEAN",
+     "widget": {
+      "name": "use_default_template"
+     },
+     "link": null
+    }
+   ],
+   "outputs": [
+    {
+     "name": "generated_text",
+     "type": "STRING",
+     "links": [
+      132
+     ]
+    },
+    {
+     "name": "thinking",
+     "type": "STRING",
+     "links": null
+    }
+   ],
+   "properties": {
+    "cnr_id": "comfy-core",
+    "ver": "0.30.0",
+    "Node name for S&R": "TextGenerate",
+    "ue_properties": {
+     "widget_ue_connectable": {},
+     "input_ue_unconnectable": {},
+     "version": "7.5.1"
+    }
+   },
+   "widgets_values": [
+    "",
+    2048,
+    "on",
+    0.7,
+    64,
+    0.95,
+    0.05,
+    1.05,
+    0,
+    false,
+    true
+   ]
+  }
+ ],
+ "links": [
+  [
+   5,
+   56,
+   0,
+   85,
+   0,
+   "CLIP"
+  ],
+  [
+   6,
+   57,
+   0,
+   54,
+   1,
+   "VAE"
+  ],
+  [
+   7,
+   57,
+   0,
+   73,
+   1,
+   "VAE"
+  ],
+  [
+   23,
+   85,
+   0,
+   53,
+   2,
+   "CONDITIONING"
+  ],
+  [
+   25,
+   53,
+   0,
+   54,
+   0,
+   "LATENT"
+  ],
+  [
+   26,
+   54,
+   0,
+   29,
+   0,
+   "IMAGE"
+  ],
+  [
+   78,
+   56,
+   0,
+   119,
+   0,
+   "CLIP"
+  ],
+  [
+   80,
+   119,
+   0,
+   53,
+   1,
+   "CONDITIONING"
+  ],
+  [
+   82,
+   73,
+   0,
+   120,
+   1,
+   "LATENT"
+  ],
+  [
+   83,
+   57,
+   0,
+   120,
+   4,
+   "VAE"
+  ],
+  [
+   85,
+   120,
+   0,
+   53,
+   0,
+   "MODEL"
+  ],
+  [
+   96,
+   72,
+   0,
+   123,
+   0,
+   "IMAGE"
+  ],
+  [
+   98,
+   123,
+   0,
+   119,
+   1,
+   "IMAGE"
+  ],
+  [
+   102,
+   123,
+   0,
+   73,
+   0,
+   "IMAGE"
+  ],
+  [
+   103,
+   123,
+   0,
+   120,
+   5,
+   "IMAGE"
+  ],
+  [
+   107,
+   123,
+   0,
+   85,
+   1,
+   "IMAGE"
+  ],
+  [
+   112,
+   55,
+   0,
+   127,
+   0,
+   "MODEL"
+  ],
+  [
+   122,
+   135,
+   0,
+   53,
+   3,
+   "LATENT"
+  ],
+  [
+   128,
+   127,
+   0,
+   120,
+   0,
+   "MODEL"
+  ],
+  [
+   129,
+   56,
+   0,
+   162,
+   0,
+   "CLIP"
+  ],
+  [
+   130,
+   123,
+   0,
+   162,
+   1,
+   "IMAGE"
+  ],
+  [
+   131,
+   184,
+   0,
+   162,
+   4,
+   "STRING"
+  ],
+  [
+   132,
+   162,
+   0,
+   119,
+   3,
+   "STRING"
+  ]
+ ],
+ "groups": [
+  {
+   "id": 1,
+   "title": "MODELS",
+   "bounding": [
+    40,
+    -240,
+    540,
+    950
+   ],
+   "color": "#3f789e",
+   "flags": {}
+  },
+  {
+   "id": 2,
+   "title": "1 · REFERENCE",
+   "bounding": [
+    620,
+    -240,
+    580,
+    790
+   ],
+   "color": "#8A8",
+   "flags": {}
+  },
+  {
+   "id": 4,
+   "title": "3 · INSTRUCTION",
+   "bounding": [
+    1600,
+    -240,
+    680,
+    930
+   ],
+   "color": "#b58b2a",
+   "flags": {}
+  },
+  {
+   "id": 5,
+   "title": "4 · FIDELITY",
+   "bounding": [
+    2300,
+    -240,
+    460,
+    910
+   ],
+   "color": "#c15f3c",
+   "flags": {}
+  },
+  {
+   "id": 6,
+   "title": "5 · GENERATE",
+   "bounding": [
+    2780,
+    -240,
+    1200,
+    1030
+   ],
+   "color": "#3f789e",
+   "flags": {}
+  }
+ ],
+ "config": {},
+ "extra": {
+  "frontendVersion": "1.45.20",
+  "ds": {
+   "scale": 0.6303940863129054,
+   "offset": [
+    -178.72825101623036,
+    690.9121065355899
+   ]
+  },
+  "VHS_latentpreview": true,
+  "VHS_latentpreviewrate": 0,
+  "VHS_MetadataImage": true,
+  "VHS_KeepIntermediate": true,
+  "ue_links": [],
+  "links_added_by_ue": []
+ },
+ "version": 0.4
+}

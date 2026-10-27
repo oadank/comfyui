@@ -849,16 +849,43 @@ def classify_template(ui_data, name=''):
 
 
 def template_default_prompt(ui_data):
-    """模板自带的提示词（第一个非空提示词节点的值）。用于「不传 prompt 也能跑」的模板，
-    如 Krea2 编辑模板存着四视图原句。拿不到就返回空串。"""
-    for n in (ui_data.get('nodes') or []):
-        if n.get('type') not in _PROMPT_NODE_TYPES:
-            continue
+    """模板自带的提示词（KSampler positive 链路指向的那个提示词节点）。
+    用于「不传 prompt 也能跑」的模板，如 Krea2 编辑模板存着四视图原句。
+    [2026-10-27] 先沿 positive 链路找：原来只取「第一个非空提示词节点」，
+    Krea2 角色设定集模板的负面（imperfect text...）排在前面，会被误当成默认句。
+    拿不到就返回空串。"""
+    nodes = ui_data.get('nodes') or []
+    by_id = {n.get('id'): n for n in nodes}
+    links = {l[0]: l for l in (ui_data.get('links') or [])}
+
+    def _val(n):
         wv = n.get('widgets_values')
         if isinstance(wv, list) and wv and isinstance(wv[0], str) and wv[0].strip():
             return wv[0]
         if isinstance(wv, str) and wv.strip():
             return wv
+        return ''
+
+    for n in nodes:
+        if n.get('type') != 'KSampler':
+            continue
+        for inp in n.get('inputs') or []:
+            if inp.get('name') != 'positive':
+                continue
+            src = links.get(inp.get('link'))
+            if not src:
+                continue
+            sn = by_id.get(src[1])
+            if sn and sn.get('type') in _PROMPT_NODE_TYPES:
+                v = _val(sn)
+                if v:
+                    return v
+    for n in nodes:
+        if n.get('type') not in _PROMPT_NODE_TYPES:
+            continue
+        v = _val(n)
+        if v:
+            return v
     return ''
 
 
