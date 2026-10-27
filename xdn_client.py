@@ -16,9 +16,16 @@ import config
 
 
 def _prod_prefix(model, task):
-    """产物命名前缀：<模型>_<任务>_<月日-时分>_（与 template_engine.auto_save_prefix 同格式）
-    让 ComfyUI 后端 output 目录里直接看出这条是什么模型、什么任务出的。"""
-    return '%s_%s_%s' % (model, task, time.strftime('%m%d-%H%M'))
+    """产物命名前缀：<img|video|audio>/<模型>_<任务>_<月日-时分>
+    与 template_engine.auto_save_prefix 同格式：ComfyUI output 下按媒体类型分目录，
+    文件名直接看出是什么模型、什么任务出的。"""
+    if task in ('t2v', 'i2v', 'l2v', 'fl2v', 'ref2v'):
+        sd = 'video'
+    elif task in ('music', 'cover', 'speech'):
+        sd = 'audio'
+    else:
+        sd = 'img'
+    return '%s/%s_%s_%s' % (sd, model, task, time.strftime('%m%d-%H%M'))
 
 
 def _mdl_path(p):
@@ -515,12 +522,18 @@ class ComfyUIGenerator:
                 if st == 'success':
                     # [2026-08-20] 视频输出在 history 的 'gifs' 键下（VHS_VideoCombine），
                     # 图片在 'images'；统一扫描多键取第一个产物
+                    # [2026-10-27] 优先取 type=output 的落盘产物：模板里 PreviewImage 只写 temp，
+                    # 节点 id 又往往小于 SaveImage，直接取第一个会记录成 ComfyUI_temp_*.png
+                    first = None
                     for nid, o in h[pid].get('outputs', {}).items():
                         for k in ('images', 'gifs', 'video'):
                             for item in o.get(k, []):
                                 if isinstance(item, dict) and 'filename' in item:
-                                    return item
-                    return None
+                                    if (item.get('type') or 'output') == 'output':
+                                        return item
+                                    if first is None:
+                                        first = item
+                    return first
                 elif st == 'error':
                     for m in h[pid].get('status', {}).get('messages', []):
                         print('H3 执行错误:', m, flush=True)

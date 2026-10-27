@@ -681,10 +681,19 @@ def now_tag():
     return time.strftime('%m%d-%H%M')
 
 
-def auto_save_prefix(tpl_name, task=None):
-    """模板名 -> '<模型>_<任务>_<月日-时分>_'。未登记的模板退化成 ASCII 短名 + t2i。"""
+# 任务 -> ComfyUI output 下的子目录（img / video / audio 各归一类，便于后端翻看）
+_SUBDIR_BY_TASK = {
+    't2i': 'img', 'regen': 'img', 'edit': 'img', 'sheet': 'img', 'test': 'img',
+    't2v': 'video', 'i2v': 'video', 'l2v': 'video', 'fl2v': 'video', 'ref2v': 'video',
+    'music': 'audio', 'cover': 'audio', 'speech': 'audio',
+}
+
+
+def auto_save_prefix(tpl_name, task=None, subdir=None):
+    """模板名 -> '<img|video|audio>/<模型>_<任务>_<月日-时分>'。
+    未登记的模板退化成 ASCII 短名 + t2i（落 img/）。"""
     if not tpl_name:
-        return 'tpl_out_%s' % now_tag()
+        return 'img/tpl_out_%s' % now_tag()
     # 只去 .json 后缀：模板名里本来就带 .1 / 0.65，用 splitext 会误切
     name = os.path.basename(str(tpl_name))
     if name.lower().endswith('.json'):
@@ -694,7 +703,9 @@ def auto_save_prefix(tpl_name, task=None):
         raw = ''.join(ch.lower() if (ch.isascii() and ch.isalnum()) else '_' for ch in name)
         model = '_'.join(p for p in raw.split('_') if p)[:24] or 'tpl'
         tk = 't2i'
-    return '%s_%s_%s' % (model, task or tk, now_tag())
+    tk = task or tk
+    sd = subdir or _SUBDIR_BY_TASK.get(tk, 'img')
+    return '%s/%s_%s_%s' % (sd, model, tk, now_tag())
 
 
 def _unify_save_prefix(api, prefix):

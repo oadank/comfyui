@@ -3101,7 +3101,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         local = _rename_temp_output(local, tpl_name)
         task_id = os.path.basename(local)
         OUTPUTS[task_id] = local
-        add_task(ameta['output'], prompt, task_id, local, ok=True, tpl=tpl_name)
+        add_task(ameta['output'], prompt, task_id, local, ok=True, tpl=tpl_name,
+                 xdn_file=(out.get('filename') or ''))
         # 不立即释放显存：模型留给连续任务复用（auto_free_loop 空闲 60s 统一释放）
         # [2026-10-26] 直接回持久文件的预览/下载链接：task_id 是 runs 里的最终文件名
         # （_rename_temp_output 改过名），而 history 里那个 ComfyUI_temp_*.png 是 type=temp，
@@ -3255,7 +3256,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise RuntimeError('下载成片失败')
             task_id = os.path.basename(local)
             OUTPUTS[task_id] = local
-            add_task('video', gen_body['prompt'], task_id, local, ok=True, tpl='ark-shim')
+            add_task('video', gen_body['prompt'], task_id, local, ok=True, tpl='ark-shim',
+                     xdn_file=(v.get('filename') or ''))
             job['video_url'] = 'http://127.0.0.1:8090/output/' + urllib.parse.quote(task_id)
             job['status'] = 'succeeded'
             print('[ark] 任务 %s 完成 -> %s' % (vid, task_id), flush=True)
@@ -3401,7 +3403,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         task_id = os.path.basename(local)
         OUTPUTS[task_id] = local
-        add_task('video', prompt, task_id, local, ok=True, tpl=body.get('template', ''))
+        add_task('video', prompt, task_id, local, ok=True, tpl=body.get('template', ''),
+                 xdn_file=(v.get('filename') or ''))
         # 不立即释放显存：模型留给连续任务复用（auto_free_loop 空闲 60s 统一释放）
         _mi = probe_media(local)
         self._send(200, {'ok': True, 'type': 'video', 'task_id': task_id,
