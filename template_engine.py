@@ -3,6 +3,7 @@
 # 设计目标：用户直接丢 ComfyUI 前端导出的工作流 JSON 进 templates/ 即可用（网页端 + API 端）
 import json
 import os
+import random
 import threading
 import time
 import urllib.request
@@ -31,7 +32,7 @@ _LATENT_NODE_TYPES = ('EmptyLatentImage', 'EmptySD3LatentImage', 'EmptyFluxLaten
 # 图生图：图片输入节点
 _IMAGE_INPUT_NODES = ('LoadImage',)
 # 输出节点（决定生成产物类型）
-_IMAGE_OUTPUT_NODES = ('SaveImage', 'PreviewImage')
+_IMAGE_OUTPUT_NODES = ('SaveImage', 'PreviewImage', 'SaveImageAdvanced')
 _VIDEO_OUTPUT_NODES = ('SaveVideo', 'VHS_VideoCombine')
 # 反推节点（说明模板是"反推+生成"流程，前端走两步）
 _CAPTION_NODES = ('ImageCaptionNode', 'Caption', 'WD14Tagger', 'JoyCaption')
@@ -63,6 +64,28 @@ def _node_def(oi, class_type):
         return None
     nd = oi.get(class_type)
     return nd.get('input', {}) if nd else None
+
+
+def _dynamic_combo_subs(oi, class_type, input_name, chosen):
+    """[2026-10-27] COMFY_DYNAMICCOMBO_V3（如 SaveImageAdvanced.format）子输入名列表。
+
+    动态 combo 选定主值后会动态展开子输入（如 format=png → bit_depth / input_color_space）。
+    ComfyUI 0.42 的 API 要求用点号名传（'format.bit_depth'），平铺会被判 missing required input。
+    实测证据：远端 /prompt 只认 'format.bit_depth' 与完整对象两种写法，平铺和只有 format 都 400。
+    返回按 options 里 required 顺序的子输入名；找不到定义时返回空列表。
+    """
+    nd = _node_def(oi, class_type)
+    if not nd:
+        return []
+    for sec in ('required', 'optional'):
+        vdef = nd.get(sec, {}).get(input_name)
+        if isinstance(vdef, list) and len(vdef) > 1 and isinstance(vdef[1], dict):
+            for opt in (vdef[1].get('options') or []):
+                if isinstance(opt, dict) and opt.get('key') == chosen:
+                    subs = (opt.get('inputs') or {}).get('required') or {}
+                    return list(subs.keys())
+            return []
+    return []
 
 
 def _input_type(oi, class_type, input_name):
@@ -266,8 +289,10 @@ def _inject_ratio(ui_data, ratio):
                 wv[0] = r
                 node['widgets_values'] = wv
             return
-        # 兜底：EmptyLatentImage 也要改（有的模板不走 ResolutionSelector）
-        if node.get('type') == 'EmptyLatentImage':
+        # 兜底：任意潜空间节点都要改（有的模板不走 ResolutionSelector）
+        # [2026-10-27] 原来硬写 EmptyLatentImage，EmptySD3LatentImage / EmptyFluxLatentImage
+        # 一律收不到 ratio → 「角色设定四视图」传 9:16/3:4 全被无视，永远 1536×1024。
+        if node.get('type') in _LATENT_NODE_TYPES:
             wv = list(node.get('widgets_values') or [])
             if len(wv) >= 2:
                 wh = _ratio_to_wh(r)
@@ -496,6 +521,7 @@ def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
         # 先填 link 输入（连接关系与 widget 消费顺序独立）
         # 注意：ComfyUI UI 的 inputs 数组顺序 = widget 渲染顺序（含 link 输入占位），
         # 但 widgets_values 只含 widget 值。所以先解析 inputs，widget 输入按序消费 wv。
+        _aggr = {}  # autogrow 槽位（'images.image_1'）聚合：base 名 -> [(槽位号, ref)]
         for inp in node.get('inputs') or []:
             name = inp.get('name')
             link_id = inp.get('link')
@@ -510,7 +536,17 @@ def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
                     if wi < len(wv):
                         wi += 1
                 elif src_id in api:  # 纯 link 输入（非 widget），不消费 wv
-                    inputs[name] = [src_id, l[2]]
+                    # [2026-10-26] autogrow 可变槽位：ComfyUI 0.42 前端序列化成
+                    # 'images.image_1' 点名（如 TextEncodeQwenImage21 的参考图槽），
+                    # API 层实为单个列表输入 'images'——聚合到 base 名、按槽位号排序
+                    if '.' in name:
+                        base, _, slot = name.rpartition('.')
+                        if slot.isdigit():
+                            _aggr.setdefault(base, []).append((int(slot), [src_id, l[2]]))
+                        else:
+                            inputs[name] = [src_id, l[2]]
+                    else:
+                        inputs[name] = [src_id, l[2]]
             elif is_widget_inp:
                 # widget 输入：从 wv 消费
                 if wv_is_dict:
@@ -553,6 +589,19 @@ def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
                                 break
                     if not hidden:
                         inputs[name] = val
+                        # [2026-10-27] 动态 combo 子输入：主值选定后继续消费后续 wv 值，
+                        # 用点号名输出（如 format=png → format.bit_depth / format.input_color_space）。
+                        # 不处理会导致子值被当"多余"丢弃 → 远端 400 missing required input。
+                        if typ == 'COMFY_DYNAMICCOMBO_V3':
+                            for _sub in _dynamic_combo_subs(oi, ct, name, val):
+                                if wi < len(wv):
+                                    inputs['%s.%s' % (name, _sub)] = wv[wi]
+                                    wi += 1
+
+        # autogrow 聚合落盘：'images.image_N' 槽位合并成单个列表输入（按槽位号排序）
+        for _base, _lst in _aggr.items():
+            _lst.sort(key=lambda x: x[0])
+            inputs[_base] = [ref for _, ref in _lst]
 
         # 检查 seed 类 widget：KSampler 的 seed 输入可能没有 link（随机种子在 widgets_values）
         # 由注入参数覆盖，见 _apply_params
@@ -591,7 +640,7 @@ def _ensure_save_image(api, meta, save_prefix='tpl/out'):
       /view?type=temp 取回，且不写入 XDN output 目录、不累积历史文件，符合需求）
     - 两者皆无 → 追加 SaveImage（否则无产物可下载）"""
     cts = [nd['class_type'] for nd in api.values()]
-    if 'SaveImage' in cts or 'PreviewImage' in cts:
+    if 'SaveImage' in cts or 'PreviewImage' in cts or 'SaveImageAdvanced' in cts:
         return
     # 找输出 IMAGE 的节点：VAEDecode 类节点的输出 0 就是 IMAGE（LATENT→IMAGE 解码）
     src_ref = None
@@ -629,6 +678,7 @@ def _apply_params(api, by_id, params, oi, links=None):
     prompt_nodes = []   # (nid, input_name)
     latent_nodes = []
     sampler_nodes = []
+    noise_nodes = []   # RandomNoise（SamplerCustomAdvanced 链，蒸馏/turbo 模板）
     loadimg_nodes = []
     for nid, nd in api.items():
         ct = nd['class_type']
@@ -638,6 +688,8 @@ def _apply_params(api, by_id, params, oi, links=None):
             latent_nodes.append(nid)
         if ct == 'KSampler':
             sampler_nodes.append(nid)
+        if ct == 'RandomNoise':  # [2026-10-26] 蒸馏/turbo 模板无 KSampler，seed 走 noise_seed
+            noise_nodes.append(nid)
         if ct in _IMAGE_INPUT_NODES:
             loadimg_nodes.append(nid)
 
@@ -717,6 +769,13 @@ def _apply_params(api, by_id, params, oi, links=None):
         for nid in latent_nodes:
             api[nid]['inputs']['height'] = int(params['height'])
 
+    # [2026-10-26] 没给 seed 就随机：网页 /generate 等调用方不传 seed 时，以前直接用模板里焊死的
+    # seed（H3 模板 RandomNoise 是 596388582892513，模板导出的 control_after_generate=randomize
+    # 这个标记在 UI→API 转换时被当控件值剥掉了），导致同 prompt 同参数重复提交命中 ComfyUI
+    # 缓存拿回旧产物。这里补一句默认随机，显式传 seed 的调用方行为不变（仍可复现）。
+    if params.get('seed') is None:
+        params['seed'] = random.randint(1, 2 ** 31 - 1)
+
     # seed / steps 注入所有 KSampler
     if sampler_nodes:
         for nid in sampler_nodes:
@@ -728,6 +787,12 @@ def _apply_params(api, by_id, params, oi, links=None):
                 api[nid]['inputs']['cfg'] = float(params['cfg'])
             if 'denoise' in params:
                 api[nid]['inputs']['denoise'] = float(params['denoise'])
+
+    # [2026-10-26] RandomNoise（SamplerCustomAdvanced 链）seed 注入——turbo 蒸馏模板无 KSampler，
+    # 不注入则每个请求都拿模板里焊死的 seed，同 prompt 永远出同一张图
+    if noise_nodes and 'seed' in params:
+        for nid in noise_nodes:
+            api[nid]['inputs']['noise_seed'] = int(params['seed'])
 
     # 图片注入 LoadImage：images（按节点顺序，首帧→第1个 LoadImage、尾帧→第2个）优先，
     # 否则单 image 注入所有 LoadImage（图生图/反推模板）
