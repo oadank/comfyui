@@ -35,6 +35,16 @@ _INLINE_CT = {
     'mov': 'video/quicktime', 'mkv': 'video/x-matroska',
 }
 
+# 上游 output 已按媒体类型分子目录（img/video/audio）。/view 拿到不带 subfolder 的
+# 旧链接时按扩展名补猜一次，历史链接不至于 404。
+_EXT_SUBDIR = {
+    'png': 'img', 'jpg': 'img', 'jpeg': 'img', 'webp': 'img', 'gif': 'img',
+    'bmp': 'img', 'avif': 'img', 'svg': 'img',
+    'mp4': 'video', 'webm': 'video', 'mov': 'video', 'mkv': 'video',
+    'mp3': 'audio', 'wav': 'audio', 'flac': 'audio', 'ogg': 'audio',
+    'm4a': 'audio', 'aac': 'audio',
+}
+
 # [2026-10-26] /preview 网页预览页模板。用占位符 replace 拼装（不用 % 格式化）：
 # 页面里 CSS/JS 的百分号极多，走 % 拼接要逐个写 %%，改一次页面就踩一次坑。
 # 占位符：{{TITLE}} {{PLAYER}} {{HINT}} {{NAME}} {{KIND}} {{DL}}
@@ -1446,30 +1456,45 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path.startswith('/view') and _fname:
                 if self._serve_local_inline(_fname, as_attachment=bool(_qs0.get('download'))):
                     return
-            try:
-                url = config.COMFY_URL + self.path
-                with urllib.request.urlopen(url, timeout=30) as resp:
-                    data = resp.read()
-                    self.send_response(200)
-                    ctype = resp.headers.get('Content-Type', 'application/octet-stream')
-                    # [2026-10-26] 上游(XDB)把各类产物都当 octet-stream 回，浏览器点击直接下载。
-                    # 按扩展名修正 Content-Type + Content-Disposition: inline，让图片/视频/音乐
-                    # 在浏览器直接预览（在线看图、看视频、播放音频）；要下载须显式 ?download=1。
-                    _inline_ct = _INLINE_CT
-                    if _qs0.get('download'):
-                        self.send_header('Content-Disposition', 'attachment; filename="%s"' % _fname)
-                    elif _ext in _inline_ct:
-                        ctype = _inline_ct[_ext]
-                        self.send_header('Content-Disposition', 'inline')
-                    self.send_header('Content-Type', ctype)
-                    self.end_headers()
-                    self.wfile.write(data)
-            except Exception as e:
+            # [2026-10-27] 上游 output 已按媒体类型归入 img/video/audio 子目录。
+            # 不带 subfolder 的旧链接按扩展名先猜一次子目录，猜不中再按原样请求。
+            _cands = []
+            if path.startswith('/view') and _fname and not (_qs0.get('subfolder') or [''])[0]:
+                _gd = _EXT_SUBDIR.get(_ext, '')
+                if _gd:
+                    _cands.append(self.path + ('&' if '?' in self.path else '?') + 'subfolder=' + _gd)
+            _cands.append(self.path)
+            data = None
+            ctype = 'application/octet-stream'
+            _err = None
+            for _p in _cands:
+                try:
+                    with urllib.request.urlopen(config.COMFY_URL + _p, timeout=30) as resp:
+                        data = resp.read()
+                        ctype = resp.headers.get('Content-Type', 'application/octet-stream')
+                        break
+                except Exception as _e:
+                    _err = _e
+            if data is not None:
+                self.send_response(200)
+                # [2026-10-26] 上游(XDB)把各类产物都当 octet-stream 回，浏览器点击直接下载。
+                # 按扩展名修正 Content-Type + Content-Disposition: inline，让图片/视频/音乐
+                # 在浏览器直接预览（在线看图、看视频、播放音频）；要下载须显式 ?download=1。
+                _inline_ct = _INLINE_CT
+                if _qs0.get('download'):
+                    self.send_header('Content-Disposition', 'attachment; filename="%s"' % _fname)
+                elif _ext in _inline_ct:
+                    ctype = _inline_ct[_ext]
+                    self.send_header('Content-Disposition', 'inline')
+                self.send_header('Content-Type', ctype)
+                self.end_headers()
+                self.wfile.write(data)
+            else:
                 # [2026-10-26] 双保险：本地优先分支已经试过一次，这里再试是防「刚下载完还没落索引」
                 if path.startswith('/view') and _fname:
                     if self._serve_local_inline(_fname, as_attachment=bool(_qs0.get('download'))):
                         return
-                self._send(502, {'error': str(e)})
+                self._send(502, {'error': str(_err)})
         elif path == '/queue':
             # XDN 关机 或 ComfyUI 未就绪 → 快速返回 offline，避免直连 :8000 等 30s 拖死页面轮询
             if xdn_is_offline() or not status.get_state()['comfyui']:
