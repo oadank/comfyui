@@ -633,19 +633,91 @@ def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
     if meta['output'] == 'image':
         _ensure_save_image(api, meta, save_prefix)
 
+    # 产物命名统一：模板自带的 filename_prefix（如 Interpolated-Upscaled / audio/ACE_Step）
+    # 一律被 save_prefix 覆盖，让 ComfyUI 后端 output 目录里能直接看出模型与任务。
+    _unify_save_prefix(api, save_prefix)
+
     _normalize_path_sep(api)
     return api, meta
 
 
+# ---------------------------------------------------------------- 产物命名
+# 统一格式：<模型短名>_<任务>_<月日-时分>_<ComfyUI 序号>.<ext>
+#   例：krea2muse_t2i_1027-2218_00012_.png、h3_t2v_1027-2231_00003.mp4
+_SAVE_NAME_MAP = {
+    # 图像
+    'Krea2 Turbo-文生图': ('krea2muse', 't2i'),
+    'Krea2 Turbo-反推文生图': ('krea2muse', 'regen'),
+    'Krea2 int8-文生图': ('krea2int8', 't2i'),
+    'Krea2 int8-反推文生图': ('krea2int8', 'regen'),
+    'Krea2 int8-角色设定四视图': ('krea2edit', 'edit'),
+    'Krea2 int8-角色设定集': ('krea2sheet', 'sheet'),
+    'QW_image2.1-文生图': ('qw', 't2i'),
+    'QW_image2.1-图像编辑': ('qw', 'edit'),
+    'Z-IMAGE文生图': ('zimage', 't2i'),
+    'Z-IMAGE-反推文生图': ('zimage', 'regen'),
+    'Ztest-ZI-baseline': ('zimage', 'test'),
+    'Ztest-ZI-CcFQWZ': ('zimage', 'test'),
+    'Ztest-ZI-Cc-baipi0.6+fqwz0.65': ('zimage', 'test'),
+    # 视频
+    'minimax_h3（文生视频）': ('h3', 't2v'),
+    'minimax_h3（首帧文生视频）': ('h3', 'i2v'),
+    'minimax_h3（尾帧文生视频）': ('h3', 'l2v'),
+    'minimax_h3（首尾帧文生视频）': ('h3', 'fl2v'),
+    'minimax_h3（参考复刻文生视频）': ('h3', 'ref2v'),
+    'QF-H3-4step（带音频）': ('qfh3', 'fl2v'),
+    'QF-H3-8step（带音频）': ('qfh3', 'fl2v'),
+    'TE-H3-8step（带音频）': ('teh3', 'fl2v'),
+    # 音频
+    'YuE2-music': ('yue2', 'music'),
+    'YuE2-cover': ('yue2', 'cover'),
+    'ACE-Step': ('acestep', 'music'),
+    'StableAudio3': ('sa3', 'music'),
+}
+
+
+def now_tag():
+    """文件名里的时间戳段，分钟级：1027-2218"""
+    return time.strftime('%m%d-%H%M')
+
+
+def auto_save_prefix(tpl_name, task=None):
+    """模板名 -> '<模型>_<任务>_<月日-时分>_'。未登记的模板退化成 ASCII 短名 + t2i。"""
+    if not tpl_name:
+        return 'tpl_out_%s' % now_tag()
+    # 只去 .json 后缀：模板名里本来就带 .1 / 0.65，用 splitext 会误切
+    name = os.path.basename(str(tpl_name))
+    if name.lower().endswith('.json'):
+        name = name[:-5]
+    model, tk = _SAVE_NAME_MAP.get(name, (None, None))
+    if not model:
+        raw = ''.join(ch.lower() if (ch.isascii() and ch.isalnum()) else '_' for ch in name)
+        model = '_'.join(p for p in raw.split('_') if p)[:24] or 'tpl'
+        tk = 't2i'
+    return '%s_%s_%s' % (model, task or tk, now_tag())
+
+
+def _unify_save_prefix(api, prefix):
+    """把 payload 里所有带 filename_prefix 的节点统一改写成 prefix，返回改写个数。"""
+    if not prefix:
+        return 0
+    n = 0
+    for nd in api.values():
+        ins = nd.get('inputs') if isinstance(nd, dict) else None
+        if isinstance(ins, dict) and 'filename_prefix' in ins:
+            ins['filename_prefix'] = prefix
+            n += 1
+    return n
+
+
 def _ensure_save_image(api, meta, save_prefix='tpl/out'):
-    """确保图片类模板有可下载的输出节点：
-    - 已有 SaveImage → 不动
-    - 已有 PreviewImage → 不动（[2026-08-20] PreviewImage 的 temp 产物可通过
-      /view?type=temp 取回，且不写入 XDN output 目录、不累积历史文件，符合需求）
-    - 两者皆无 → 追加 SaveImage（否则无产物可下载）"""
+    """确保图片类模板有落盘输出：
+    - 已有 SaveImage / SaveImageAdvanced → 不动（prefix 由 _unify_save_prefix 统一改写）
+    - 只有 PreviewImage（或什么都没有）→ **追加**一个 SaveImage，PreviewImage 保留
+      （PreviewImage 只写 temp 目录，ComfyUI 后端 output 里看不到，无法按模型名归档）"""
     cts = [nd['class_type'] for nd in api.values()]
-    if 'SaveImage' in cts or 'PreviewImage' in cts or 'SaveImageAdvanced' in cts:
-        return
+    if 'SaveImage' in cts or 'SaveImageAdvanced' in cts:
+        return 0
     # 找输出 IMAGE 的节点：VAEDecode 类节点的输出 0 就是 IMAGE（LATENT→IMAGE 解码）
     src_ref = None
     src_nid = None

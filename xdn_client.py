@@ -14,11 +14,41 @@ import requests
 
 import config
 
+
+def _prod_prefix(model, task):
+    """产物命名前缀：<模型>_<任务>_<月日-时分>_（与 template_engine.auto_save_prefix 同格式）
+    让 ComfyUI 后端 output 目录里直接看出这条是什么模型、什么任务出的。"""
+    return '%s_%s_%s' % (model, task, time.strftime('%m%d-%H%M'))
+
+
+def _mdl_path(p):
+    """模型子目录路径按当前后端 OS 转分隔符。
+    [2026-10-26] 双机自适应：ComfyUI 枚举模型时 Windows(XDN) 用反斜杠、Linux(XDB) 用正斜杠，
+    直构图写死 '/' 在 XDN 上会 value_not_in_list 400（视频全断）。"""
+    return p.replace('/', '\\') if config.backend_os_name() == 'nt' else p
+
+
+# [2026-10-26 双系统] XDB(Debian) 没装 nvidia-smi 二进制（nvidia-smi 包是 transitional 空壳），
+# GPU 信息改走 ComfyUI venv 里的 pynvml。输出 name|util%|tempC|usedMiB|totalMiB。
+_XDB_GPU_PY = (
+    "/opt/ComfyUI/venv291/bin/python -c \"import pynvml;"
+    "pynvml.nvmlInit();h=pynvml.nvmlDeviceGetHandleByIndex(0);"
+    "n=pynvml.nvmlDeviceGetName(h);n=n.decode() if isinstance(n,bytes) else n;"
+    "u=pynvml.nvmlDeviceGetUtilizationRates(h);m=pynvml.nvmlDeviceGetMemoryInfo(h);"
+    "t=pynvml.nvmlDeviceGetTemperature(h,pynvml.NVML_TEMPERATURE_GPU);"
+    "print('%s|%f|%f|%f|%f'%(n,u.gpu,t,m.used/1048576.0,m.total/1048576.0))\""
+)
+
+
 # ---------- SSH 长连接 ----------
 class XDNConnection:
     """XDN SSH 长连接（常驻，实时可查可发指令）"""
 
-    def __init__(self):
+    def __init__(self, host=None, user=None, password=None, port=None):
+        self._host = host or config.XDN_HOST
+        self._user = user or config.XDN_USER
+        self._pass = password or config.XDN_PASS
+        self._port = port or config.XDN_PORT
         self._client = None
         # ⚠️ RLock（可重入）：exec() 持锁期间会调 connect()/重连，普通 Lock 会自锁死
         self._lock = threading.RLock()
@@ -38,8 +68,8 @@ class XDNConnection:
             c = paramiko.SSHClient()
             c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
             try:
-                c.connect(config.XDN_HOST, port=config.XDN_PORT,
-                          username=config.XDN_USER, password=config.XDN_PASS,
+                c.connect(self._host, port=self._port,
+                          username=self._user, password=self._pass,
                           timeout=timeout)
                 # 保活
                 c.get_transport().set_keepalive(30)
@@ -118,6 +148,8 @@ class XDNStatus:
 
     def __init__(self):
         self.ssh = XDNConnection()
+        # [2026-10-26 双系统] XDB(Debian) 的 SSH 长连接：系统切到 XDB 时硬件/资源从这里采集
+        self.ssh_xdb = XDNConnection(config.XDB_HOST, config.XDB_USER, config.XDB_PASS, config.XDB_PORT)
         self._lock = threading.Lock()
         self.state = {
             'ssh': 'disconnected',
@@ -128,9 +160,11 @@ class XDNStatus:
             'os': None,
             'hostname': None,
             'uptime': None,
+            'sysname': None,       # 当前启动的系统：'XDN'(Win11) / 'XDB'(Debian) / None(离线)
             'last_check': 0,
         }
-        self._hardware_done = False
+        self._hw_sys = None           # 硬件信息是从哪个系统采的（切系统后要重采）
+        self._active_sys_last = None  # 最近一次确认在跑的系统
         self._stop = False
         self._thread = None
 
@@ -157,33 +191,71 @@ class XDNStatus:
                     self.state['comfyui'] = comfy_ok
                     self.state['last_check'] = time.time()
 
-                # 2. 保持 SSH 长连接（开着就连上）—— 锁外，最坏 15s
-                if not self.ssh.is_connected():
-                    self.ssh.connect()
+                # 2. 按当前活的后端选 SSH 目标（[2026-10-26 双系统] 后端活 = 对应系统在跑；
+                #    后端不通时沿用上次结论，避免机器忙时误判）
+                active = self._active_sys() if comfy_ok else self._active_sys_last
+                conn = None
+                if active:
+                    conn = self.ssh if active == 'xdn' else self.ssh_xdb
+                    self._active_sys_last = active
 
                 gpu = None
-                if self.ssh.is_connected():
-                    try:
-                        out, _ = self.ssh.exec('nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader', timeout=8)
-                        gpu = out.strip()
-                    except Exception:
-                        pass
-                    # 一次性采集硬件信息（首次连接时；失败也只试一次，避免 XDN 关机时每轮重试 40s 拖慢）
-                    if not self._hardware_done:
+                if conn is not None:
+                    if not conn.is_connected():
+                        conn.connect()
+                    if conn.is_connected():
                         try:
-                            self._collect_hardware()
-                        except Exception as e:
-                            print(f'[hw] 采集失败: {e}', flush=True)
-                        finally:
-                            self._hardware_done = True
+                            gpu = self._gpu_name_line(conn, active)
+                        except Exception:
+                            pass
+                        # 一次性采集硬件信息（切换系统后重采；失败只试一轮，避免关机时每轮重试拖慢）
+                        if self._hw_sys != active:
+                            try:
+                                self._collect_hardware(conn, active)
+                            except Exception as e:
+                                print(f'[hw] 采集失败({active}): {e}', flush=True)
                 with self._lock:  # 锁内只做快速赋值
-                    self.state['ssh'] = self.ssh.status
+                    self.state['ssh'] = conn.status if conn else 'disconnected'
+                    self.state['sysname'] = active
                     if gpu:
                         self.state['gpu'] = gpu
             except Exception as e:
                 with self._lock:
                     self.state['ssh'] = 'error'
             time.sleep(10)  # 每 10 秒监视一次（长连接保持，不是频繁建连）
+
+    def _active_sys(self):
+        """当前活着的后端对应哪个系统（同一台物理机双系统，后端活 = 那个系统在跑）"""
+        try:
+            url = config.current_comfy_url() or ''
+        except Exception:
+            return None
+        if not url:
+            return None
+        if config.XDB_HOST in url:
+            return 'xdb'
+        return 'xdn'
+
+    def _gpu_name_line(self, conn, active):
+        """GPU 摘要行（name, used, total csv 格式）；前端 split(',')[0] 取型号。
+        [2026-10-26] XDB 的 nvidia-smi 包是空壳（transitional dummy 无二进制），走 venv291 的 pynvml"""
+        if active == 'xdb':
+            out, _ = conn.exec(_XDB_GPU_PY, timeout=15)
+            name, _u, _t, used, total = out.strip().split('|')[:5]
+            return '%s, %d, %d' % (name, float(used), float(total))
+        out, _ = conn.exec('nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv,noheader', timeout=8)
+        return out.strip()
+
+    def _gpu_stats(self, conn, active):
+        """GPU 温度/利用率/显存 csv 行（temp,util,used,total，同 nvidia-smi nounits 顺序）"""
+        if active == 'xdb':
+            out, _ = conn.exec(_XDB_GPU_PY, timeout=15)
+            _name, u, t, used, total = out.strip().split('|')[:5]
+            return '%.0f,%.0f,%.0f,%.0f' % (float(t), float(u), float(used), float(total))
+        out, _ = conn.exec(
+            'nvidia-smi --query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits',
+            timeout=15)
+        return out.strip()
 
     def _check_comfyui(self):
         try:
@@ -192,25 +264,34 @@ class XDNStatus:
         except Exception:
             return False
 
-    def _collect_hardware(self):
-        """一次性采集 XDN 硬件信息（SSH）"""
-        cmds = {
-            'cpu': 'powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name"',
-            'memory': 'powershell -NoProfile -Command "[Math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB,1)"',
-            'os': 'powershell -NoProfile -Command "(Get-CimInstance Win32_OperatingSystem).Caption"',
-            'hostname': 'powershell -NoProfile -Command "$env:COMPUTERNAME"',
-            'boottime': 'powershell -NoProfile -Command "$t=(Get-Date)-((Get-CimInstance Win32_OperatingSystem).LastBootUpTime).ToLocalTime(); $t.TotalSeconds"',
-        }
+    def _collect_hardware(self, conn, sysname):
+        """一次性采集当前系统的硬件信息（SSH）。XDN=PowerShell，XDB=Linux 命令"""
+        if sysname == 'xdn':
+            cmds = {
+                'cpu': 'powershell -NoProfile -Command "(Get-CimInstance Win32_Processor).Name"',
+                'memory': 'powershell -NoProfile -Command "[Math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB,1)"',
+                'os': 'powershell -NoProfile -Command "(Get-CimInstance Win32_OperatingSystem).Caption"',
+                'hostname': 'powershell -NoProfile -Command "$env:COMPUTERNAME"',
+                'boottime': 'powershell -NoProfile -Command "$t=(Get-Date)-((Get-CimInstance Win32_OperatingSystem).LastBootUpTime).ToLocalTime(); $t.TotalSeconds"',
+            }
+        else:
+            cmds = {
+                'cpu': "grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ *//'",
+                'memory': "awk '/MemTotal/{printf \"%.1f\", $2/1048576}' /proc/meminfo",
+                'os': '. /etc/os-release && echo "$PRETTY_NAME"',
+                'hostname': 'hostname',
+                'boottime': "awk '{print $1}' /proc/uptime",
+            }
         for key, cmd in cmds.items():
             try:
-                out, _ = self.ssh.exec(cmd, timeout=10)
+                out, _ = conn.exec(cmd, timeout=10)
                 val = out.strip().split('\n')[0].strip()
                 if val:
                     self.state[key] = val
             except Exception:
                 pass
-        self._hardware_done = True
-        print(f"[hw] 硬件信息: cpu={self.state['cpu']} mem={self.state['memory']}G os={self.state['os']}", flush=True)
+        self._hw_sys = sysname
+        print(f"[hw] 硬件信息({sysname}): cpu={self.state['cpu']} mem={self.state['memory']}G os={self.state['os']}", flush=True)
 
     def refresh_boottime(self):
         """重新采集 XDN 系统开机时长（uptime 秒）[2026-08-15 修：XDN 重启后旧 boottime 不刷新导致开机时间显示错误]"""
@@ -230,15 +311,25 @@ class XDNStatus:
             return dict(self.state)
 
     def get_resources(self):
-        """实时采集 XDN 资源：CPU/内存/GPU温度/显存。30 秒内复用上次结果（避免高频 SSH 拖慢）"""
+        """实时采集当前系统资源：CPU/内存/GPU温度/显存。30 秒内复用上次结果（避免高频 SSH 拖慢）
+        [2026-10-26 双系统] XDN=PowerShell，XDB=vmstat/free（procps 是 Debian 必装）"""
         now = time.time()
-        if getattr(self, '_res_cache', None) and now - self._res_cache_ts < 30:
+        if getattr(self, '_res_cache', None) and now - self._res_cache_ts < 10:
             return self._res_cache
         res = {'cpu': None, 'memory': None, 'gpu_temp': None, 'gpu_util': None,
                'gpu_mem_used': None, 'gpu_mem_total': None, 'ok': False}
+        active = self._active_sys_last or self._active_sys() or 'xdn'
+        conn = self.ssh if active == 'xdn' else self.ssh_xdb
         try:
             # CPU + 内存（一条命令；exec 内部自动重连）
-            out, _ = self.ssh.exec(
+            if active == 'xdb':
+                # vmstat 1 2 第二行 = 1 秒采样后的真实 CPU 使用率（$15=idle）；
+                # 内存用 /proc/meminfo（XDB 的 free 是中文 locale，'/Mem:/' 匹配不上表头）
+                out, _ = conn.exec(
+                    "vmstat 1 2 | tail -1 | awk '{printf \"%.1f\", 100-$15}'; echo -n '|'; "
+                    "awk '/MemTotal/{t=$2}/MemAvailable/{a=$2}END{printf \"%.1f\", (t-a)/t*100}' /proc/meminfo", timeout=25)
+            else:
+                out, _ = conn.exec(
                 'powershell -NoProfile -Command "$p=Get-CimInstance Win32_PerfFormattedData_PerfOS_Processor -Filter '
                 '\'Name=\\\"_Total\\\"\'; $os=Get-CimInstance Win32_OperatingSystem; '
                 'Write-Output ($p.PercentProcessorTime.ToString()+\'|\'+'
@@ -248,9 +339,7 @@ class XDNStatus:
                 res['cpu'] = float(parts[0])
                 res['memory'] = float(parts[1])
             # GPU 温度/利用率/显存
-            out2, _ = self.ssh.exec(
-                'nvidia-smi --query-gpu=temperature.gpu,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits',
-                timeout=15)
+            out2 = self._gpu_stats(conn, active)
             g = out2.strip().split(',')
             if len(g) >= 4:
                 res['gpu_temp'] = float(g[0].strip())
@@ -285,11 +374,19 @@ class XDNStatus:
             return {'ok': False, 'error': str(e)}
 
     def restart_comfyui(self):
-        """重启 XDN 的 comfyui 服务（nssm restart）"""
+        """重启当前系统的 comfyui 服务（XDN=nssm restart，XDB=systemctl）"""
+        active = self._active_sys_last or self._active_sys() or 'xdn'
         try:
-            if not self.ssh.is_connected():
-                self.ssh.connect()
-            out, err = self.ssh.exec('nssm restart comfyui', timeout=40)
+            if active == 'xdb':
+                conn = self.ssh_xdb
+                if not conn.is_connected():
+                    conn.connect()
+                out, err = conn.exec(
+                    f"echo {config.XDB_PASS} | sudo -S systemctl restart comfyui", timeout=40)
+            else:
+                if not self.ssh.is_connected():
+                    self.ssh.connect()
+                out, err = self.ssh.exec('nssm restart comfyui', timeout=40)
             return {'ok': True, 'output': (out + err)[:300]}
         except Exception as e:
             return {'ok': False, 'error': str(e)}
@@ -298,9 +395,15 @@ class XDNStatus:
 class ComfyUIGenerator:
     """调用 XDN ComfyUI 生图/生视频"""
 
+    @property
+    def base(self):
+        """当前后端地址 —— 不缓存快照，实时跟随 config.COMFY_URL。
+        双系统切换后即使不重启 8090，提交与轮询也会一起走新后端。"""
+        return config.COMFY_URL
+
     def __init__(self, status):
         self.status = status
-        self.base = config.COMFY_URL
+        self.last_seed = None  # [2026-10-26] 最近一次生图/生视频实际用的种子，供上层回显复现
         self._progress = {'value': 0, 'max': 0, 'ts': 0, 'pid': None}  # WS 真实进度
         self._cur_pid = None  # 当前任务 prompt_id（提交时设置）
         self._ws_thread = threading.Thread(target=self._ws_listen, daemon=True)
@@ -425,11 +528,13 @@ class ComfyUIGenerator:
             time.sleep(5)
         raise TimeoutError('等待输出超时')
 
-    def gen_image(self, prompt, w=1024, h=1536, seed=None, lora=None, lora_strength=1.0, prefix='Svc/Img'):
+    def gen_image(self, prompt, w=1024, h=1536, seed=None, lora=None, lora_strength=1.0, prefix=None):
         """Z-Image 文生图，返回输出文件名。seed=None 时随机（避免 ComfyUI 缓存秒回）"""
         import random
         if seed is None:
             seed = random.randint(0, 2**31 - 1)
+        if not prefix:
+            prefix = _prod_prefix('zimage', 't2i')
         payload = {
             "2": {"class_type": "UNETLoader", "inputs": {"unet_name": "z_image\\z_image_turbo_bf16.safetensors", "weight_dtype": "default"}},
             "13": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_4b.safetensors", "type": "lumina2"}},
@@ -456,19 +561,28 @@ class ComfyUIGenerator:
         img = self.wait_output(pid, 'images')
         return img
 
-    def gen_video(self, prompt, first_image_remote=None, last_image_remote=None, duration_s=7, aspect='9:16'):
+    def gen_video(self, prompt, first_image_remote=None, last_image_remote=None, duration_s=7, aspect='9:16', seed=None):
         """H3 视频生成，支持三种模式：
         - 文生视频：first_image_remote=None, last_image_remote=None（纯提示词）
         - 图生视频：只传 first_image_remote
         - 首尾帧：first_image_remote + last_image_remote 都传
+        seed：None 时随机（否则同一 prompt 重复提交会命中 ComfyUI 缓存，0.1 秒拿回上一次的 mp4）；
+              显式给值则钉死该值，用于复现同一条片子。
         返回输出视频文件名"""
+        import random
+        if seed is None:
+            seed = random.randint(1, 2 ** 31 - 1)
+        seed = int(seed)
+        self.last_seed = seed
+        _mode = 'fl2v' if (first_image_remote and last_image_remote) else ('i2v' if first_image_remote else 't2v')
+        prefix = _prod_prefix('h3', _mode)
         asp_map = {'16:9': (960, 544), '9:16': (544, 960), '1:1': (960, 960)}
         w, h = asp_map.get(aspect, (544, 960))
         # length 帧数 @24fps 对齐 17k+5
         length = max(5, round(duration_s * 24))
         length = length + (5 - (length % 17)) % 17
         payload = {
-            "129": {"class_type": "UNETLoader", "inputs": {"unet_name": "MINIMAX-H3\\minimax_h3_fl2va_pruned_int8_convrot.safetensors", "weight_dtype": "default"}},
+            "129": {"class_type": "UNETLoader", "inputs": {"unet_name": _mdl_path("MINIMAX-H3/minimax_h3_fl2va_pruned_int8_convrot.safetensors"), "weight_dtype": "default"}},
             "196": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["129", 0], "lora_name": "minimax_h3_fl2v_lightx2v_turbo_4step_v0.1_comfy.safetensors", "strength_model": 0.75}},
             "181": {"class_type": "PathchSageAttentionKJ", "inputs": {"model": ["196", 0], "sage_attention": "disabled"}},
             "136": {"class_type": "TESpeedMiniMaxH3", "inputs": {"model": ["181", 0], "processing_control_value": 0.085, "processing_percent_1": 0.1, "processing_percent_2": 0.9, "mcs": 2, "device": "auto", "mode": "4-step LoRA"}},
@@ -476,7 +590,7 @@ class ComfyUIGenerator:
             "121": {"class_type": "VAELoader", "inputs": {"vae_name": "minimax_h3_video_vae_fp16.safetensors"}},
             "122": {"class_type": "VAELoader", "inputs": {"vae_name": "minimax_h3_audio_vae_fp32.safetensors"}},
             "233": {"class_type": "CR Text", "inputs": {"text": prompt}},
-            "131": {"class_type": "RandomNoise", "inputs": {"noise_seed": 42, "noise_mode": "cpu"}},
+            "131": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed, "noise_mode": "cpu"}},
             "128": {"class_type": "BasicGuider", "inputs": {"model": ["136", 0], "conditioning": ["133", 0]}},
             "125": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "res_multistep"}},
             "126": {"class_type": "BasicScheduler", "inputs": {"model": ["136", 0], "scheduler": "simple", "steps": 8, "denoise": 1}},
@@ -484,7 +598,7 @@ class ComfyUIGenerator:
             "124": {"class_type": "VAEDecode", "inputs": {"samples": ["127", 0], "vae": ["121", 0]}},
             "123": {"class_type": "VAEDecodeAudio", "inputs": {"samples": ["127", 0], "vae": ["122", 0]}},
             "132": {"class_type": "CreateVideo", "inputs": {"images": ["124", 0], "audio": ["123", 0], "fps": 24, "bit_depth": 8}},
-            "161": {"class_type": "SaveVideo", "inputs": {"video": ["132", 0], "filename_prefix": "video/Svc_Vid", "format": "auto", "codec": "auto"}},
+            "161": {"class_type": "SaveVideo", "inputs": {"video": ["132", 0], "filename_prefix": prefix, "format": "auto", "codec": "auto"}},
         }
         # 首帧/尾帧可选：MiniMaxH3ImageToVideo 的 first_frame/last_frame 是 optional IMAGE
         mm_inputs = {
@@ -506,7 +620,8 @@ class ComfyUIGenerator:
         v = self.wait_output(pid, 'images')
         return v
 
-    def gen_video_ref2v(self, prompt, ref_images_remote, duration_s=7, aspect='9:16'):
+    def gen_video_ref2v(self, prompt, ref_images_remote, duration_s=7, aspect='9:16', seed=None,
+                        postprocess=True):
         """H3 Ref2VA 参考复刻——完整质量链，与 XDN 工作流库
         视频/minimax_h3（多张关键帧参考复刻）.json 同构（不是 TE-H3 那种直出简版）：
         - 最多 9 张 ref_image_0..8（AD_MiniMax_Ref2V，ref_image_size=max）当 <Picture N> 角色/三视图参考
@@ -514,16 +629,22 @@ class ComfyUIGenerator:
           aspect 参数在参考模式下忽略（工作流本就不锁死画幅）
         - 后处理链：FL_RIFE rife49 2x 插帧(24→48fps) → ImageScaleBy lanczos ×2 → FastFilmGrain(0.015/0.25/1)
           → VHS_VideoCombine h264-mp4/yuv420p/crf19/48fps；链间 easy 清缓存节点是显存管理，禁删
+          **postprocess=False 时整条链跳过**，VAEDecode 直连 VHS_VideoCombine @24fps 原尺寸（AI 出素材用）
         - 模型栈与首尾帧共用（fl2va int8 + turbo 4step LoRA@0.75 + TESpeed + 8 步）
         🔴 手工组图、不走 template_engine：其提示词注入只认类名含 'MiniMaxH3' 的节点，
         AD_MiniMax_Ref2V 不含该串，走模板路线提示词会静默为空（2026-09-23 白烧 75 分钟换来的教训）。
         返回输出视频文件名。"""
         if not ref_images_remote:
             raise ValueError('ref2v 至少需要一张参考图')
+        import random
+        if seed is None:
+            seed = random.randint(1, 2 ** 31 - 1)
+        seed = int(seed)
+        self.last_seed = seed
         length = max(5, round(duration_s * 24))
         length = length + (5 - (length % 17)) % 17
         payload = {
-            "129": {"class_type": "UNETLoader", "inputs": {"unet_name": "MINIMAX-H3\\minimax_h3_fl2va_pruned_int8_convrot.safetensors", "weight_dtype": "default"}},
+            "129": {"class_type": "UNETLoader", "inputs": {"unet_name": _mdl_path("MINIMAX-H3/minimax_h3_fl2va_pruned_int8_convrot.safetensors"), "weight_dtype": "default"}},
             "196": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["129", 0], "lora_name": "minimax_h3_fl2v_lightx2v_turbo_4step_v0.1_comfy.safetensors", "strength_model": 0.75}},
             "181": {"class_type": "PathchSageAttentionKJ", "inputs": {"model": ["196", 0], "sage_attention": "disabled"}},
             "136": {"class_type": "TESpeedMiniMaxH3", "inputs": {"model": ["181", 0], "processing_control_value": 0.085, "processing_percent_1": 0.1, "processing_percent_2": 0.9, "mcs": 2, "device": "auto", "mode": "4-step LoRA"}},
@@ -533,7 +654,7 @@ class ComfyUIGenerator:
             "233": {"class_type": "CR Text", "inputs": {"text": prompt}},
             # 🔴 noise_mode=randomize（GPU 噪声）：照抄 XDN 参考复刻工作流。cpu 噪声与
             #   AD_MiniMax_Ref2V 的 CUDA latent 在 TESpeed cache 路径上撞设备（2026-10-04 实测）
-            "131": {"class_type": "RandomNoise", "inputs": {"noise_seed": 42, "noise_mode": "randomize"}},
+            "131": {"class_type": "RandomNoise", "inputs": {"noise_seed": seed, "noise_mode": "randomize"}},
             "128": {"class_type": "BasicGuider", "inputs": {"model": ["136", 0], "conditioning": ["133", 0]}},
             "125": {"class_type": "KSamplerSelect", "inputs": {"sampler_name": "res_multistep"}},
             "126": {"class_type": "BasicScheduler", "inputs": {"model": ["136", 0], "scheduler": "simple", "steps": 8, "denoise": 1}},
@@ -549,20 +670,28 @@ class ComfyUIGenerator:
             "119": {"class_type": "ImageScaleToTotalPixels", "inputs": {"image": ["557", 0], "upscale_method": "lanczos", "megapixels": 0.5, "resolution_steps": 32}},
             "120": {"class_type": "GetImageSize", "inputs": {"image": ["119", 0]}},
             # 完整后处理链（照抄 XDN 参考复刻工作流，含清缓存节点）
-            "558": {"class_type": "easy clearCacheAll", "inputs": {"anything": ["124", 0]}},
-            "559": {"class_type": "easy cleanGpuUsed", "inputs": {"anything": ["558", 0]}},
-            "565": {"class_type": "FL_RIFE", "inputs": {"images": ["559", 0], "ckpt_name": "rife49", "multiplier": 2, "ensemble": True}},
-            "560": {"class_type": "RebatchImages", "inputs": {"images": ["565", 0], "batch_size": 64}},
-            "564": {"class_type": "ImageScaleBy", "inputs": {"image": ["560", 0], "upscale_method": "lanczos", "scale_by": 2.0}},
-            "566": {"class_type": "FastFilmGrain", "inputs": {"images": ["564", 0], "grain_intensity": 0.015, "saturation_mix": 0.25, "batch_size": 1}},
-            "573": {"class_type": "easy clearCacheAll", "inputs": {"anything": ["566", 0]}},
-            "572": {"class_type": "easy cleanGpuUsed", "inputs": {"anything": ["573", 0]}},
-            "562": {"class_type": "VHS_GetImageCount", "inputs": {"images": ["565", 0]}},
-            "561": {"class_type": "RebatchImages", "inputs": {"images": ["572", 0], "batch_size": ["562", 0]}},
-            "574": {"class_type": "easy clearCacheAll", "inputs": {"anything": ["561", 0]}},
-            "575": {"class_type": "easy cleanGpuUsed", "inputs": {"anything": ["574", 0]}},
-            "547": {"class_type": "VHS_VideoCombine", "inputs": {"images": ["575", 0], "audio": ["123", 0], "frame_rate": 48, "loop_count": 0, "filename_prefix": "Svc/RefVid", "format": "video/h264-mp4", "pix_fmt": "yuv420p", "crf": 19, "save_metadata": False, "trim_to_audio": False, "pingpong": False, "save_output": True}},
         }
+        # [2026-10-27 老大令] postprocess=False = 干净通道：不插帧、不放大、不加颗粒。
+        # 理由：AI 出的片后期还要二次加工，脏了没法回退；插帧放大颗粒是老大自己给成片加的，
+        # 不该塞进 AI 的原始素材。干净通道直出 VAEDecode → 24fps 原尺寸。
+        if postprocess:
+            payload.update({
+                "558": {"class_type": "easy clearCacheAll", "inputs": {"anything": ["124", 0]}},
+                "559": {"class_type": "easy cleanGpuUsed", "inputs": {"anything": ["558", 0]}},
+                "565": {"class_type": "FL_RIFE", "inputs": {"images": ["559", 0], "ckpt_name": "rife49", "multiplier": 2, "ensemble": True}},
+                "560": {"class_type": "RebatchImages", "inputs": {"images": ["565", 0], "batch_size": 64}},
+                "564": {"class_type": "ImageScaleBy", "inputs": {"image": ["560", 0], "upscale_method": "lanczos", "scale_by": 2.0}},
+                "566": {"class_type": "FastFilmGrain", "inputs": {"images": ["564", 0], "grain_intensity": 0.015, "saturation_mix": 0.25, "batch_size": 1}},
+                "573": {"class_type": "easy clearCacheAll", "inputs": {"anything": ["566", 0]}},
+                "572": {"class_type": "easy cleanGpuUsed", "inputs": {"anything": ["573", 0]}},
+                "562": {"class_type": "VHS_GetImageCount", "inputs": {"images": ["565", 0]}},
+                "561": {"class_type": "RebatchImages", "inputs": {"images": ["572", 0], "batch_size": ["562", 0]}},
+                "574": {"class_type": "easy clearCacheAll", "inputs": {"anything": ["561", 0]}},
+                "575": {"class_type": "easy cleanGpuUsed", "inputs": {"anything": ["574", 0]}},
+                "547": {"class_type": "VHS_VideoCombine", "inputs": {"images": ["575", 0], "audio": ["123", 0], "frame_rate": 48, "loop_count": 0, "filename_prefix": _prod_prefix('h3', 'ref2v'), "format": "video/h264-mp4", "pix_fmt": "yuv420p", "crf": 19, "save_metadata": False, "trim_to_audio": False, "pingpong": False, "save_output": True}},
+            })
+        else:
+            payload["547"] = {"class_type": "VHS_VideoCombine", "inputs": {"images": ["124", 0], "audio": ["123", 0], "frame_rate": 24, "loop_count": 0, "filename_prefix": _prod_prefix('h3', 'ref2v'), "format": "video/h264-mp4", "pix_fmt": "yuv420p", "crf": 19, "save_metadata": False, "trim_to_audio": False, "pingpong": False, "save_output": True}}
         ref_inputs = {
             "clip": ["130", 0], "vae": ["121", 0], "audio_vae": ["122", 0],
             "prompt": ["233", 0], "width": ["120", 0], "height": ["120", 1],

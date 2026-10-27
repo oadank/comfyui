@@ -2251,7 +2251,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return o
                 api = _sub(api)
             else:
-                result = template_engine.ui_to_api(ui, params=params, save_prefix='openai_audio')
+                result = template_engine.ui_to_api(ui, params=params, save_prefix=template_engine.auto_save_prefix(tpl))
                 api = result[0] if isinstance(result, tuple) else result
             if api:
                 import urllib.request
@@ -2333,7 +2333,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return o
                 api = _sub(api)
             else:
-                result = template_engine.ui_to_api(ui, params=params, save_prefix='openai_speech')
+                result = template_engine.ui_to_api(ui, params=params, save_prefix=template_engine.auto_save_prefix(tpl))
                 api = result[0] if isinstance(result, tuple) else result
             if not api:
                 self._send(500, {'error': {'message': 'template build failed'}})
@@ -2516,7 +2516,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 result = template_engine.ui_to_api(ui, params={'prompt': str(text), 'lyrics': str(text),
                                                                'style': 'Pop, Happy, Upbeat'},
-                                                   save_prefix='vd_audio')
+                                                   save_prefix=template_engine.auto_save_prefix(tpl))
                 api = result[0] if isinstance(result, tuple) else result
             if not api:
                 self._send(200, {'data': {}, 'base_resp': {'status_code': 1004, 'status_msg': '模板构建失败'}})
@@ -2695,7 +2695,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             ui, path = template_engine.load_template(tpl_name)
             if ui:
                 params = {'prompt': prompt, 'width': w, 'height': h, 'seed': seed}
-                result = template_engine.ui_to_api(ui, params=params, save_prefix='openai')
+                result = template_engine.ui_to_api(ui, params=params, save_prefix=template_engine.auto_save_prefix(tpl_name))
                 api = result[0] if isinstance(result, tuple) else result
                 if api:
                     fwd_body = json.dumps({'prompt': api, 'client_id': 'openai'}).encode()
@@ -3040,7 +3040,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         params = {k: v for k, v in params.items() if v is not None}
         try:
             api, ameta = template_engine.ui_to_api(ui, params=params,
-                                                   save_prefix='Svc/' + os.path.splitext(os.path.basename(path))[0][:30])
+                                                   save_prefix=template_engine.auto_save_prefix(path))
         except Exception as e:
             self._send(500, {'ok': False, 'error': f'模板转换失败: {e}'})
             return
