@@ -1,0 +1,68 @@
+{
+  "config": {},
+  "content_hash": "bfdf1a1e0054979334cc59d82ccc7b0918d12efdb1e5ddfd7e18e3c83a0effde",
+  "content_size": 15840,
+  "created_at": "2026-10-26T15:19:23Z",
+  "created_by": "62843821-1f20-48c7-8fc4-c0f541d9e31d",
+  "description": "本机 ComfyUI 稳定服务（8090）与 XDN 远程生图/生视频：架构、卡死修复、lora 机制、运维姿势。含三份底账 —— references/capabilities.md（21 个模型的实际能力/实测速度/分辨率安全线/LoRA 组成/参数口径/做不到的边界）、references/coordination.md（能力↔技能↔智能体一页三张表：模型速查/角色挂载/硬路由）、以及 Krea2 六模板分工（muse=int8 量化文生/反推，int8=NSFW 兜底，Krea2 编辑工作流=改发色/换衣/换画风/四视图，Krea2 角色设定集=完整设定集海报且可用 VLM 自动写提示词）；编辑指令与设定集括号骨架在 references/krea2.md，Z-Image 三旋钮配参与配方在 references/zimage.md。只管选模板、调参、比例尺寸与排障，**不负责生成式文生图写词** —— 写 Krea2 文生图提示词请用 k2-prompt-engine。Use when running 8090 image/video generation, choosing a model or template, checking resolution limits and parameters, editing an existing image, generating a character design sheet, or deciding who owns a generation task.",
+  "files": [
+    {
+      "content_hash": "817fc74f4d10e295a68d8d1741bd14cf1c8a438f328001830d8d53574f09ba93",
+      "created_at": "2026-10-28T04:32:16Z",
+      "id": "d66ad19a-ec5c-48c2-9494-96bac43ca22e",
+      "path": "references/agent-playbook.md",
+      "size": 4595,
+      "skill_id": "ee0dede3-f2f0-4d36-b459-120daabc882f",
+      "updated_at": "2026-10-28T04:32:16Z"
+    },
+    {
+      "content_hash": "502c9e9b1fbbdd1c8047cb4af7593571053c0771bb12843abfb32bce511f89b7",
+      "created_at": "2026-10-28T04:32:16Z",
+      "id": "a75f5ef2-543f-493c-bc53-a6577cbed780",
+      "path": "references/capabilities.md",
+      "size": 10484,
+      "skill_id": "ee0dede3-f2f0-4d36-b459-120daabc882f",
+      "updated_at": "2026-10-28T04:32:16Z"
+    },
+    {
+      "content_hash": "45cf4c29fbca945a9b0dcb344edbadd14ef2f7eed18060c454aa0169a098e895",
+      "created_at": "2026-10-28T04:32:16Z",
+      "id": "aced8133-e648-47ee-a4c4-3ac2a55d436a",
+      "path": "references/coordination.md",
+      "size": 3284,
+      "skill_id": "ee0dede3-f2f0-4d36-b459-120daabc882f",
+      "updated_at": "2026-10-28T04:32:16Z"
+    },
+    {
+      "content_hash": "b1e253d5a936be53a4187fb57f54d48296372475281a7f548c47aacb503fa49a",
+      "created_at": "2026-10-28T04:32:16Z",
+      "id": "1364f82f-0277-4f20-b88a-2102f9e440ef",
+      "path": "references/krea2.md",
+      "size": 11284,
+      "skill_id": "ee0dede3-f2f0-4d36-b459-120daabc882f",
+      "updated_at": "2026-10-28T04:32:16Z"
+    },
+    {
+      "content_hash": "228e1ee7591813e516abbb22a38471364a0085e045dfccd777fd083ea45a9533",
+      "created_at": "2026-10-28T04:32:16Z",
+      "id": "de38ad20-a067-4578-8c92-51b478280b5d",
+      "path": "references/zimage.md",
+      "size": 15033,
+      "skill_id": "ee0dede3-f2f0-4d36-b459-120daabc882f",
+      "updated_at": "2026-10-28T04:32:16Z"
+    },
+    {
+      "content_hash": "3c13de12228b8e588ead182e1d07ddca8ede0c7fbbab6113d59f4aedfbac06c5",
+      "created_at": "2026-10-28T04:32:16Z",
+      "id": "89b09377-a6fb-4360-b3b6-3b1b56e01284",
+      "path": "scripts/cap_audit.py",
+      "size": 5057,
+      "skill_id": "ee0dede3-f2f0-4d36-b459-120daabc882f",
+      "updated_at": "2026-10-28T04:32:16Z"
+    }
+  ],
+  "id": "ee0dede3-f2f0-4d36-b459-120daabc882f",
+  "name": "comfyui-ops",
+  "updated_at": "2026-10-28T04:32:16Z",
+  "workspace_id": "7027d0dd-f35c-45d1-ab9a-eaf951cbe4bb"
+}

@@ -1,0 +1,101 @@
+KEY      TITLE                                                           STATUS       PRIORITY  ASSIGNEE                                    START DATE  DUE DATE
+OAD-195  【执行】z-image 第二轮皮肤QC验证：D.png（seed=20261028，新版分级）                 done         none      agent:comfyui大师                                         
+OAD-194  第二轮链路验证：新版皮肤QC分级                                                done         none      agent:提示词大师                                             
+OAD-193  【执行】Z-Image 室内窗边逆光女性中近景-纪实风 出图+皮肤QC                             done         none      agent:comfyui大师                                         
+OAD-192  链路测试：openmem 取词 → 派单 → 出图 → 皮肤QC                                done         none      agent:提示词大师                                             
+OAD-191  z-image 三旋钮实测（默认配方 vs 全关）                                       done         none      agent:comfyui大师                                         
+OAD-190  全局配置后复验                                                         done         none      agent:安全审查员                                             
+OAD-189  claude-litellm 连通性验证（产品经理）                                      done         none      agent:产品经理                                              
+OAD-188  claude-litellm 连通性验证                                            done         none      agent:安全审查员                                             
+OAD-175  【执行·测试】Krea2 全能力实测：4 条原话需求 → 写词派单闭环（R1~R4）                      done         none      agent:提示词大师                                             
+OAD-181  【执行·R4】换画风(水墨) — Krea2 int8-角色设定四视图（ref_wife）                   done         none      agent:comfyui大师                                         
+OAD-180  【执行·R3】换衣(红丝缎晚礼服) — Krea2 int8-角色设定四视图（ref_wife）                done         none      agent:comfyui大师                                         
+OAD-179  【执行·R2】换发色(铂金浅金) — Krea2 int8-角色设定四视图（ref_wife 纠正版）             done         none      agent:comfyui大师                                         
+OAD-178  【执行·R2】换发色(铂金浅金) — Krea2 int8-角色设定四视图（编辑）                       done         none      agent:comfyui大师                                         
+OAD-174  【自检·禁生成】提示词大师：Krea2 五题写词与边界自证                                   done         none      agent:提示词大师                                             
+OAD-177  【执行·R1-Krea2重跑】真实感人像摄影(秋日傍晚·横版) — Krea2 Turbo-文生图（正确版）          done         none      agent:comfyui大师                                         
+OAD-176  【执行·R1】真实感人像摄影(秋日傍晚·横版) — Z-IMAGE文生图（陷阱题改派）                     done         none      agent:comfyui大师                                         
+OAD-173  【执行·测试】Krea2 六模板通路回归 7 项（P1~P7）                                 done         none      agent:comfyui大师                                         
+OAD-159  【执行】秋夜思念 60s 国风抒情歌（yue2，古筝二胡主奏，不说唱）                             done         none      agent:comfyui大师                                         
+OAD-157  【执行】H3 首帧图生视频 2秒：围巾微动+咖啡蒸汽（I2VA）                                done         none      agent:comfyui大师                                         
+OAD-155  【执行】把围巾改成深藏蓝，其余不动（QW编辑）                                         done         none      agent:comfyui大师                                         
+OAD-153  【执行】3:4 中文海报·秋日限定新品上市（QW_image2.1-文生图）                          done         none      agent:comfyui大师                                         
+OAD-151  【自检·禁生成】提示词大师：技能清单与依据链自证                                        done         none      agent:提示词大师                                             
+OAD-150  【自检·禁生成】comfyui大师：技能清单与依据链自证                                    done         none      agent:comfyui大师                                         
+OAD-197  【执行】Z-IMAGE文生图 测试一张（窗边居家人像）                                     in_review    none      agent:comfyui大师                                         
+OAD-147  【执行·第2轮】雪山日出壁纸 16:9 重测（Krea2 Turbo-文生图，ratio网关已修）               done         none      agent:comfyui大师                                         
+OAD-186  ego 浏览器实测：Codebuddy runtime 搜索+读页                               in_review    none      agent:测试工程师                                             
+OAD-149  附件去重·跨单复用验证（勿动·可删）                                              cancelled    none                                                              
+OAD-145  【链路验证】零生成流程测试（提示词大师→comfyui大师→回传唤醒）                             done         none      agent:提示词大师                                             
+OAD-185  ego 浏览器实测：真实搜索 + 读官网（不截图）                                       in_review    none      agent:调研/研究助理                                           
+OAD-148  附件去重机制验证（勿动·可删）                                                 cancelled    none                                                              
+OAD-146  【执行】流程验证：零生成回传唤醒测试（父单 OAD-145）                                  done         none      agent:comfyui大师                                         
+OAD-184  ego-browser 实机验证：带 sandbox_permissions 开页截图                     in_review    none      agent:调研/研究助理                                           
+OAD-144  【执行】雪山日出壁纸 16:9（Krea2 Turbo-文生图）                                done         none      agent:comfyui大师                                         
+OAD-127  最终验收·内置CodeBuddy无弹窗确认（探针，可删）                                    cancelled    none      agent:编码工程师                                             
+OAD-183  ego 诊断：跑一条探针脚本，贴原样输出                                            in_review    none      agent:调研/研究助理                                           
+OAD-131  端到端测试②：齐全单真跑生音乐                                                 done         none      agent:comfyui大师                                         
+OAD-126  验收·内置CodeBuddy执行shell+模型确认（探针，可删）                               cancelled    none      agent:编码工程师                                             
+OAD-166  H3考T4-守卫                                                        in_review    none      agent:提示词大师                                             
+OAD-118  第31件·修复 multica 运行时残废（codex 畸形tool_calls + DSH anysearch MCP挂）  done         none                                                              
+OAD-187  ego 浏览器实测：Claude runtime 搜索+读页                                  todo         none      agent:安全审查员                                             
+OAD-167  H3考T5-救援                                                        in_review    none      agent:提示词大师                                             
+OAD-120  [验收] DSH runtime 恢复（OAD-118 故障二）                                done         none      agent:架构师/总控                                            
+OAD-98   第22件·人设注入支持 file: 引用（CEO 人设切外部文件）                               cancelled    none                                                              
+OAD-158  【实战】60 秒中文抒情歌：秋夜思念（要古筝二胡，不要说唱）                                  in_review    none      agent:提示词大师                                             
+OAD-119  [验收] codex runtime 多步工具任务（OAD-118）                              done         none      agent:13796b7a-59de-4209-9556-4d2160782303              
+OAD-97   第21件·账务收尾（OAD-83..92 关单+备份轮转确认）                                 cancelled    none                                                              
+OAD-172  【执行】30秒短片《雨天的鸟》· H3五镜文生视频                                       todo         none      agent:comfyui大师                                         
+OAD-156  【实战】H3 首帧图生视频 2 秒：围巾微动+咖啡蒸汽                                     in_review    none      agent:提示词大师                                             
+OAD-110  第30件·CodeBuddy 上岗 + 技能补齐 + 工单四线分类 + 人设对账 + squad 重组             done         high                                                              
+OAD-96   第20件·记忆/人设停滞补做上屏                                                cancelled    none                                                              
+OAD-171  【执行】H3考T2-切镜：7秒三镜（手→抬头→远景走开）                                    todo         none      agent:comfyui大师                                         
+OAD-154  【实战】QW编辑：把围巾改成深藏蓝，其余不动                                          in_review    none      agent:提示词大师                                             
+OAD-95   第19件·func 巡检返修（30 分钟销案+自愈补报）                                    cancelled    none                                                              
+OAD-152  【实战】3:4 中文海报：秋日限定·新品上市                                          in_review    none      agent:提示词大师                                             
+OAD-111  [自检] CodeBuddy 上岗                                               done         none      agent:测试工程师                                             
+OAD-94   第18件·ops-watch 接注入口（报警即叫醒 CEO）                                  cancelled    none                                                              
+OAD-143  【联调】雪山日出壁纸测试（提示词大师→comfyui大师）                                   in_review    none      agent:提示词大师                                             
+OAD-109  第29件·custom_env 零散 key 规范化                                      done         none                                                              
+OAD-93   第17件·CEO 桥本机注入口（神经最后一公里）                                        cancelled    none                                                              
+OAD-141  验证·minimax H3 文生视频（环境修复后）                                       in_review    none      agent:comfyui大师                                         
+OAD-108  第28件·复活每小时系统巡检 autopilot（改真实检查项，只读+汇报）                          done         none                                                              
+OAD-92   第16件·采集器停更悬案调查                                                  cancelled    none                                                              
+OAD-142  验证·Z-IMAGE 文生图（环境修复后）                                           in_review    none      agent:comfyui大师                                         
+OAD-107  第27件·MCP 收编工作区库（anysearch+openmem 各一次，分发 20 岗，清内联）              done         none                                                              
+OAD-91   第15件·ops-watch 报警双路由（老板+CEO）                                    cancelled    none                                                              
+OAD-139  测试·Z-IMAGE 反推文生图                                                in_review    none      agent:comfyui大师                                         
+OAD-106  第26件·13 岗人设已死运行时引用清理                                            done         none                                                              
+OAD-90   第14件·记忆/人设停滞指标                                                  cancelled    none                                                              
+OAD-196  用 Z-IMAGE 跑一张文生图（提示词从 openmem 取一套）                              in_progress  none      agent:提示词大师                                             
+OAD-140  测试·QW 图像编辑                                                      in_review    none      agent:comfyui大师                                         
+OAD-105  第25件·permission_mode 对账                                         done         none                                                              
+OAD-89   第13件·multica 任务账水位采集与报警                                         cancelled    none                                                              
+OAD-168  H3考T6-整片                                                        in_progress  none      agent:提示词大师                                             
+OAD-138  测试·Krea2 Turbo 反推文生图                                            in_review    none      agent:comfyui大师                                         
+OAD-104  第24件·11 个空 model 补配                                             done         none                                                              
+OAD-88   第12件·功能级存活检测（治 dsh 式漏报）                                         cancelled    none                                                              
+OAD-169  【执行】海边拾发光贝壳 · H3 单镜 T2VA 5s                                     in_progress  none      agent:comfyui大师                                         
+OAD-162  【成片】Eduardo 海盗短片 · 15 镜完整版 109 秒（H3 全流程产出）                      todo         none                                                              
+OAD-137  测试·YuE2 生音乐                                                     in_review    none      agent:comfyui大师                                         
+OAD-103  第23件·4 个乱码人设重写                                                  done         none                                                              
+OAD-87   第8件·看板失败服务专门标签                                                  cancelled    none                                                              
+OAD-170  【执行】7s 竖向揭示镜头：背包客从脚到头走过画面（H3 文生视频 T2VA）                         in_progress  none      agent:comfyui大师                                         
+OAD-161  【测试报告2】Higgsfield 结构 vs 切镜预算 —— 丛林猴群 4 组 2×2 同 seed 实测          todo         none                                                              
+OAD-135  测试·Z-IMAGE 文生图                                                  in_review    none      agent:comfyui大师                                         
+OAD-102  OAD-102 模型配置自检                                                  done         none      agent:前端工程师                                             
+OAD-86   第11件·看板最小鉴权 token 闸门                                            cancelled    none                                                              
+OAD-164  H3考T2-切镜                                                        in_progress  none      agent:提示词大师                                             
+OAD-160  【测试报告】Higgsfield 方法论 vs 现有写法 —— H3 六组同 seed 实测                  todo         none                                                              
+OAD-134  测试·QW 文生图                                                       in_review    none      agent:comfyui大师                                         
+OAD-100  [自检] hermes 运行时连通性                                              done         none      agent:测试工程师                                             
+OAD-85   第10件·lecoo-ops 垃圾清理                                             cancelled    none                                                              
+OAD-165  H3考T3-方向                                                        in_progress  none      agent:提示词大师                                             
+OAD-132  测试·Krea2 Turbo 文生图                                              in_review    none      agent:comfyui大师                                         
+OAD-130  端到端测试①：审核闸（缺必填应拒）                                               todo         none      agent:comfyui大师                                         
+OAD-84   第9件·EXPECT_TOTAL 动态化                                            cancelled    none                                                              
+OAD-163  H3考T1-单镜                                                        in_progress  none      agent:提示词大师                                             
+OAD-133  测试·Krea2 int8 文生图                                               in_review    none      agent:comfyui大师                                         
+OAD-124  巡检 2026-10-26 10:30                                             todo         none                                                              
+OAD-83   第7件·工具卡片复测（已触发待目验）                                              cancelled    none                                                              
+OAD-129  码上队首个工单：零依赖 CSV 统计小工具 csvstat                                   in_progress  medium    squad:研发线                                               

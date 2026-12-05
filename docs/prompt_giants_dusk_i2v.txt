@@ -1,0 +1,16 @@
+integrated_multimodal_description:
+For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.
+
+Two colossal armored giants fight inside a ruined city at dusk: the near one in silver and red with deep blue-violet stripes running down its chest and hips, and a blue-white core lamp in the sternum; the far one in red and black wearing a heavy silver pectoral plate cut in layered ridge lines, with its own blue-white core lamp. Both stand forty metres tall, feet crushing concrete slabs, and both keep the exact armor layout, colors and proportions of <Picture 1> from the first frame to the last. Amber dusk glows under heavy slate cloud, and two gutted ten-storey shells frame the arena.
+
+Exactly one cut, no more. The camera does not cut on its own at any other moment; the single hard cut lands at 7.000 seconds, as the two fighters break apart.
+
+[Shot 1] 0:00-0:07.000: The shot opens on the exact framing of <Picture 1> and continues the exchange in progress. The camera rides at ankle height, rising to chest height while sliding along the line between the fighters. Beat 1, 0.0-1.4s: the near fighter drives a straight punch from its rear heel through calf, knee, hip and shoulder into the far fighter's pectoral plate; the far fighter snaps a forearm up and the contact bursts into a ring of orange sparks. Beat 2, 1.4-2.8s: the far fighter answers with a short elbow from planted foot through thigh, hip and shoulder into the near fighter's guard, rocking its head back. Beat 3, 2.8-4.2s: the near fighter sweeps a leg into the far fighter's support leg; the far fighter drops to one knee, its fist punching a crater into the ground. Beat 4, 4.2-5.6s: the far fighter rises swinging both arms from hip through ribs to fists, the near fighter leaps back, and the shockwave peels a ruined facade apart, throwing slabs and rebar into the air. Beat 5, 5.6-7.0s: the near fighter hammers two fast punches into the far fighter's crossed forearms, firelight smearing between the bodies.
+
+[Shot 2] 0:07.000-0:15.000: The camera pulls from a side medium shot to a wide shot, rises overhead and settles looking straight down on both fallen bodies. Beat 6, 7.0-8.6s: the two break apart and stagger, shoulders heaving, their core lamps dimming to a dull glow. Beat 7, 8.6-10.2s: the near fighter's knee buckles into the rubble, arms hanging loose, head dropping. Beat 8, 10.2-12.0s: the far fighter tries to rise, takes two stumbling steps and crashes onto its back, throwing up a ring of dust. Beat 9, 12.0-13.4s: the near fighter pitches forward and lands face down on a broken slab, one arm thrown out. Beat 10, 13.4-15.0s: both chest lamps flicker twice and go dark, dust drifting outward while embers float up through the last light.
+
+Every armor plate stays solid, no limbs merge or duplicate, no extra fighters enter frame. No text, no letters, no numbers, no logos. Both fighters keep their mouths closed and no one speaks.
+
+overall_soundscape: Deep concussive thuds of armored fists on plate, sharp metallic clangs, crackling sparks, concrete shattering and sliding, a low sub-bass shockwave through the street, distant collapse, wind in the ruins, embers popping, settling to near silence under a faint high drone at the end.
+
+non_diegetic_music: N/A

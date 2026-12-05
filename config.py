@@ -13,6 +13,13 @@ XDN_USER = os.environ.get('XDN_USER', '')
 XDN_PASS = os.environ.get('XDN_PASS', '')
 XDN_PORT = int(os.environ.get('XDN_PORT', '22'))
 
+# XDB(Debian) SSH：环境变量可覆盖，兜底为固定凭据（与 COMFY_BACKENDS 同风格——不依赖 nssm 注入）。
+# [2026-10-26] 状态页双系统识别：系统在 XDB 时硬件信息从 XDB 采集，不再只认 XDN。
+XDB_HOST = os.environ.get('XDB_HOST', '100.121.146.75')
+XDB_USER = os.environ.get('XDB_USER', 'oadank')
+XDB_PASS = os.environ.get('XDB_PASS', 'd200418')
+XDB_PORT = int(os.environ.get('XDB_PORT', '22'))
+
 # ==================== ComfyUI 后端：动态识别当前跑的是哪个系统 ====================
 # XDN(Windows, :8000) 与 XDB(Debian, :8000) 是【同一台物理机的两个系统】，
 # 同一时刻只有一个在运行，所以不需要"故障转移"，只需要识别当前活着的是哪个后端。
@@ -122,6 +129,14 @@ def backend_os_name():
         with urllib.request.urlopen(url + '/system_stats', timeout=_COMFY_PROBE_TIMEOUT) as resp:
             data = json.loads(resp.read().decode('utf-8', 'replace'))
         osname = str(data.get('system', {}).get('os', ''))
+        # [2026-10-26] ComfyUI 实际上报 sys.platform 风格（Windows='win32'，Linux='linux'），
+        # 本函数约定返回 os.name 风格（'nt'/'posix'）。不映射的话所有 == 'nt' 的调用方
+        # （template_engine._normalize_path_sep / xdn_client._mdl_path）在 Windows 后端
+        # 永远不命中 → 分隔符校正失效 → 模型路径 value_not_in_list 400（XDN 侧视频/krea2 模板全断）
+        if osname.startswith('win'):
+            osname = 'nt'
+        elif osname:
+            osname = 'posix'
     except Exception:
         osname = ''
     if osname:
@@ -144,6 +159,9 @@ def __getattr__(name):
 COMFY_INPUT_DIR = os.environ.get('COMFY_INPUT_DIR', '')   # XDN 上 ComfyUI input 目录（上传首帧/参考图）
 XDN_OUTPUT_SVC_DIR = os.environ.get('XDN_OUTPUT_SVC_DIR', '')  # XDN 上 ComfyUI output\Svc（已生成图目录）
 XDN_LORAS_DIR = os.environ.get('XDN_LORAS_DIR', '')            # XDN 上 ComfyUI models\loras 目录
+# XDB(Debian) 上 ComfyUI 的 loras 目录：实际指向 XDN 系统盘在 XDB 下的共享 NTFS 挂载
+# （/mnt/xdn-models，rw，XDB 与 XDN 双系统共用同一份模型）。XDB 自己的 /opt/ComfyUI/models/loras 只是空占位。
+XDB_LORAS_DIR = os.environ.get('XDB_LORAS_DIR', '/mnt/xdn-models/ComfyUI/ComfyUI/models/loras')
 
 
 # 米家（开机卡）— Reasonix 的 miot-mcp 工具，通过本机 /api/send 体系外的 MCP 调用
@@ -161,7 +179,7 @@ RUNS_DIR = os.path.join(BASE_DIR, 'runs')            # 运行目录（每次任�
 OUTPUT_DIR = os.path.join(BASE_DIR, 'output')        # 服务输出
 
 # 运行目录保留时间（秒）
-RUN_TTL_SECONDS = 86400  # 1 天
+RUN_TTL_SECONDS = 86400 * 3  # 3 天（2026-10-26 老大定：孤儿产物 3 天后自动清理）
 
 # HTTP 服务
 HTTP_HOST = '0.0.0.0'

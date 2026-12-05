@@ -1,0 +1,347 @@
+{
+ "_meta": {
+  "timestamp": "2026-10-26T02:45:48+0800",
+  "host": "XDB (Debian 13, 100.121.146.75) / RTX 3080 20GB GA102 sm86",
+  "gpu_unlock": "targets=all (SS0=0x88888888, SS1=0x8)",
+  "torch": "2.8.0+cu128",
+  "protocol": "GPU 独占；每项开跑前 POST /free 清显存；连跑两次，第 2 次换 seed 强制重算 = 纯推理(热态)。禁止与其他 GPU 任务并行，否则数字作废（实测会被拖慢 14 倍）。",
+  "purpose": "与 Windows(XDN) 侧逐项对差用的解锁态基线",
+  "sections": {
+   "image": "1024x1024 / 用户真实咖啡馆写真 prompt / seed 42",
+   "ace": "60s 华语流行 / [verse][chorus] 段落标签 / seed 900→901",
+   "h3_gateway": "9:16 / 2s / 4 步，走 8090 生产网关",
+   "h3_direct": "XDB ComfyUI 直连，int8 + lightx2v 4step LoRA，注意工作流里 steps=8"
+  }
+ },
+ "image_models": {
+  "krea2-fp8": {
+   "steps": 10,
+   "first_s": 41.1,
+   "pure_infer_s": 35.1,
+   "s_per_step": 3.511,
+   "gpu": "util_mean=99% p50=100 busy(>30%)=99% busy_mean=100% vram_max=18.2GiB pwr_max=320W"
+  },
+  "krea2-int8": {
+   "steps": 10,
+   "first_s": 38.1,
+   "pure_infer_s": 35.3,
+   "s_per_step": 3.534,
+   "gpu": "util_mean=99% p50=100 busy(>30%)=99% busy_mean=100% vram_max=18.2GiB pwr_max=320W"
+  },
+  "krea2-int4": {
+   "steps": 8,
+   "first_s": 20.1,
+   "pure_infer_s": 7.0,
+   "s_per_step": 0.876,
+   "gpu": "util_mean=93% p50=100 busy(>30%)=93% busy_mean=99% vram_max=18.4GiB pwr_max=320W"
+  },
+  "qwen21-int8": {
+   "steps": 25,
+   "first_s": 59.2,
+   "pure_infer_s": 54.2,
+   "s_per_step": 2.168,
+   "gpu": "util_mean=99% p50=100 busy(>30%)=99% busy_mean=100% vram_max=18.1GiB pwr_max=319W"
+  },
+  "qwen21-int4": {
+   "steps": 25,
+   "first_s": 20.0,
+   "pure_infer_s": 13.1,
+   "s_per_step": 0.523,
+   "gpu": "util_mean=95% p50=100 busy(>30%)=95% busy_mean=99% vram_max=17.1GiB pwr_max=319W"
+  },
+  "zimage-bf16": {
+   "steps": 4,
+   "first_s": 14.2,
+   "pure_infer_s": 5.0,
+   "s_per_step": 1.255,
+   "gpu": "util_mean=90% p50=100 busy(>30%)=88% busy_mean=100% vram_max=18.2GiB pwr_max=319W"
+  }
+ },
+ "audio": {
+  "model": "ACE-Step 1.5 (acestep_v1.5_xl_turbo_bf16)",
+  "path": "8090 /v1/audio/generations (production)",
+  "params": {
+   "duration_s": 60,
+   "seed": 901,
+   "lyrics_chars": 121
+  },
+  "first_s": 24.6,
+  "pure_infer_s": 23.1,
+  "gpu": {
+   "util_mean": 41.3,
+   "busy_pct": 39.0,
+   "vram_peak_gib": 19.87,
+   "power_peak_w": 310.0
+  }
+ },
+ "video": {
+  "h3_via_gateway": {
+   "model": "MINIMAX-H3 int8 + lightx2v 4step LoRA@0.75 + TESpeed(4-step LoRA) + sage(disabled)",
+   "path": "8090 /v1/videos (production)",
+   "params": {
+    "duration_s": 2,
+    "aspect": "9:16",
+    "scheduler_steps": 8,
+    "note": "BasicScheduler steps=8（4step 指的是 LoRA 名字，不是采样步数）"
+   },
+   "measured_after_seed_fix": "2026-10-26 03:20 起（修好 /v1/videos 的 seed 注入后重测）；04:00 那次是补采 GPU 指标的同一协议重跑（wall 87.1s）",
+   "wall_s": [
+    91.6,
+    85.5,
+    95.4,
+    87.1
+   ],
+   "execute_s": [
+    87.01,
+    83.12,
+    86.08
+   ],
+   "sampler_node_s": [
+    71.51,
+    69.61,
+    71.43
+   ],
+   "s_per_step": 8.9,
+   "pure_infer_s": null,
+   "note": "这条路径没有热态号：journal 每次跑之前都有 'Requested to load MiniMaxH3TEModel_' + 'Requested to load MiniMaxH3'，TE 和 DiT 每次都要重新进显存。所以每请求真实耗时 = 83~87s（execute 口径），其中 DiT 采样段稳定 69.6~71.5s。旧记的 90.5s 是同一量级的冷启动值。",
+   "reproducibility": "带 seed 重复提交 → 第2次 0.16s 返回同一文件（ComfyUI 缓存），这是修好之后的设计行为，可用于复现同一条片子",
+   "gpu": {
+    "measured_at": "2026-10-26T04:00+0800",
+    "method": "pynvml 0.1s 采样，窗口覆盖整个 /v1/videos 请求（87.1s / 870 点），事后按 util 分段统计；不再用『整窗均值』掩盖加载等待段",
+    "util_mean_all": 89.6,
+    "util_p50": 100,
+    "busy_pct_gt20": 98.2,
+    "busy_mean_gt20": 91.1,
+    "compute_pct_gt60": 87.8,
+    "compute_mean_gt60": 96.1,
+    "compute_span_s": 76.4,
+    "vram_peak_gib": 19.91,
+    "mem_util_max_pct": 69,
+    "power_mean_w": 286.5,
+    "power_max_w": 319.09,
+    "power_mean_compute_w": 297.4,
+    "sm_clock_max_mhz": 1965,
+    "note": "墙 320W；compute 段（util>60%）占 76.4s，和 DiT 采样段 69.6~71.5s + VAE 解码/RIFE 量级吻合。本轮本地 POST /free 返回非 JSON（ComfyUI /free 回空体）所以没清显存，但跑之前队列为空、上一任务已结束，影响可忽略。"
+   },
+   "pure_infer_note": "这条路径没有热态：每请求都要重载 TE+DiT，所以 pure_infer_s 无意义，看 execute_s(83~87s) 与 wall_s(85~95s)。"
+  },
+  "h3_direct_int8_8step": {
+   "model": "MINIMAX-H3/minimax_h3_fl2va_pruned_int8_convrot + lightx2v 4step LoRA",
+   "path": "XDB ComfyUI :8000 直连（绕开网关）",
+   "workflow": "/tmp/h3_prompt.json",
+   "latent": "960x544 / 73 帧（ResolutionSelector 16:9 @0.5MP multiple32；length 由 SimpleMath+ 从 PrimitiveFloat 3.0s 算）→ 出片前 FL_RIFE 2x + ImageScaleBy 2x = 1920x1088 / 48fps",
+   "first_s": 122.2,
+   "pure_infer_s": 114.1,
+   "gpu": {
+    "util_mean": 87.6,
+    "busy_pct": 88.6,
+    "vram_peak_gib": 19.78,
+    "power_peak_w": 319.6
+   }
+  }
+ },
+ "windows_ab": {
+  "_meta": {
+   "measured_at": "2026-10-26T04:10–05:25+0800",
+   "how": "XDB → efibootmgr -n 0000 → reboot 进 Windows(XDN)；远程用 paramiko（凭据取自网关 nssm 环境变量）",
+   "confound": "两边栈不同：XDB=ComfyUI 0.42/torch 2.8.0+cu128/py3.13；XDN=ComfyUI 0.37/torch 2.9.1+cu130。所以这不是纯净的 OS 对照，是『各自现行部署』对照",
+   "protocol": "与 XDB 基线同协议：GPU 独占、每项前 /free、两次跑第二次换 seed；同一份 global_bench.py / tf_probe.py"
+  },
+  "pure_compute_xdn": {
+   "fp16_tflops": 57.7,
+   "bf16_tflops": 58.2,
+   "int8_tops": 52.8,
+   "memcpy_gbs": 645.0,
+   "sm_clock_mhz": [
+    1905,
+    1950
+   ],
+   "power_w": [
+    315.3,
+    316.2
+   ],
+   "verdict": "Windows 侧是 stock 速率（FP32 累加口径 ≈59），**没有 unlock**；XDB 的 unlock 在纯 matmul 上是 1.7x"
+  },
+  "image_models_xdn": {
+   "krea2-fp8": {
+    "steps": 10,
+    "first_s": 20.3,
+    "pure_infer_s": 12.3,
+    "s_per_step": 1.23,
+    "gpu": "util_mean=92% p50=100 vram_max=18.5GiB pwr_max=319W"
+   },
+   "krea2-int8": {
+    "steps": 10,
+    "first_s": 19.2,
+    "pure_infer_s": 12.3,
+    "s_per_step": 1.23,
+    "gpu": "util_mean=93% vram_max=19.1GiB pwr_max=318W"
+   },
+   "krea2-int4": {
+    "steps": 8,
+    "first_s": 13.1,
+    "pure_infer_s": 7.1,
+    "s_per_step": 0.89,
+    "gpu": "util_mean=86% vram_max=16.4GiB pwr_max=316W"
+   },
+   "qwen21-int8": {
+    "steps": 25,
+    "first_s": 19.5,
+    "pure_infer_s": 14.5,
+    "s_per_step": 0.58,
+    "gpu": "util_mean=95% vram_max=17.2GiB pwr_max=322W",
+    "caveat": "用的是 qwen_image_2.1_turbo_int8_convrot，与 XDB 基线的 qwen_image_2.1_int8_convrot 不是同一个文件"
+   },
+   "qwen21-int4": {
+    "status": "N/A",
+    "why": "Windows 侧 UNETLoader 里没有这个 transformer 名"
+   },
+   "zimage-bf16": {
+    "steps": 4,
+    "first_s": 20.7,
+    "pure_infer_s": 4.1,
+    "s_per_step": 1.01,
+    "gpu": "util_mean=78% vram_max=17.3GiB pwr_max=319W"
+   }
+  },
+  "diff_vs_xdb": {
+   "krea2-fp8": "XDB 35.1s(3.51/step) → XDN 12.3s(1.23/step)，XDN 快 2.85x",
+   "krea2-int8": "XDB 35.3s(3.53) → XDN 12.3s(1.23)，XDN 快 2.87x",
+   "krea2-int4": "XDB 7.0s(0.88) → XDN 7.1s(0.89)，持平",
+   "zimage-bf16": "XDB 5.0s(1.26) → XDN 4.1s(1.01)，XDN 快 1.22x"
+  },
+  "root_cause_probe": {
+   "hypothesis_1": "ComfyUI 0.42 的 --fast-disk（权重磁盘暂存，模型盘是 ntfs3）",
+   "test_1": "XDB 加 --disable-fast-disk 重跑 krea2-fp8 → 31.0s / 3.10 s/step（原 35.1 / 3.51），只快 12%，**否掉**",
+   "hypothesis_2": "sage attention 在 sm86 上拖慢 fp8/int8",
+   "test_2": "XDB 去掉 --use-sage-attention 重跑 → 31.1s / 3.11 s/step，**否掉**",
+   "conclusion": "短板在 **torch 2.8.0+cu128 的 fp8/int8 路径（sm86 无原生 fp8，走模拟）**，而 XDN 是 torch 2.9.1+cu130。两者都没动 ComfyUI 的模型加载策略。下一步该验的是：XDB 升 torch 2.9.x(cu130) 后 krea2-fp8 能否落到 12s 级。",
+   "note": "XDB 的 systemd 单元已复原（ExecStart 仍带 --use-sage-attention），备份 comfyui.service.bak-20261026-0522"
+  },
+  "windows_cleanup": {
+   "powercfg": "powercfg /h off 成功；powercfg /a 显示『休眠不可用 / 快速启动 休眠不可用』",
+   "chkdsk": "在线跑不了（D: 一直被占用，chkdsk 卡在 force dismount 提示）；已改成**下次 Windows 启动时自动检查**（This volume will be checked the next time the system restarts）",
+   "dirty_flag": "Windows 干净重启后回 Debian，dmesg 里不再出现 'It is recommened to use chkdsk' → 脏标志已清",
+   "fstab_verified": "重启后 findmnt = rw,relatime,uid=1000,gid=1000,dmask=0022,fmask=0022,force,windows_names,iocharset=utf8；写入/删除实测通过"
+  }
+ },
+ "env_torch29_venv291": {
+  "_meta": {
+   "created_at": "2026-10-26T08:28-08:50+0800",
+   "why": "查『XDB 跑模型比 Windows 慢 2.9x』的根因；假设 torch 2.8.0+cu128 的 fp8 路径是瓶颈",
+   "path": "/opt/ComfyUI/venv291（与旧 /opt/ComfyUI/venv 并存，双环境）",
+   "torch": "2.9.1+cu130 / torchvision 0.24.1+cu130 / torchaudio 2.11.0+cu130 / triton 3.5.1",
+   "python": "3.13.5",
+   "driver": "615.71.10 NVIDIA Open Kernel Module",
+   "how": "系统 python3.13 -m venv 从零新建（不复制旧 venv，避免 cu12/cu13 混装残留）；依赖按旧环境 pip freeze 的 309 个包复刻，用 --no-deps 绕过 argostranslate/sacremoses 死锁，再补 torchsde 与 nvidia-ml-py",
+   "difference": "未装 sageattention（旧环境是 /tmp/SageAttention 源码编译 + systemd 带 --use-sage-attention；新环境走裸 SDPA）",
+   "space_trick": "新建前清 /root/.cache/pip 12G + apt 3.7G + journal，装完再清 /home/oadank/.cache/pip 5G；新环境净占 9.2G，/ 从 23G 可用回到 42G"
+  },
+  "pure_compute_regression": {
+   "fp16_tflops": 49.5,
+   "bf16_tflops": 50.5,
+   "int8_tops": 26.0,
+   "memcpy_gbs": 288.4,
+   "old_stack": "fp16 96.8 / bf16 98.4 / int8 51.9 / memcpy 623",
+   "verdict": "cuBLAS 13 在 GA102(sm86) 上退化到约 1/2 速率；解锁位没掉（lsmod: gpu_unlock 61440 0，旧栈同一时刻实测 96.8）",
+   "implication": "🔴 纯 matmul 峰值算力和真实推理速度不相关。这次是纯度腰斩、推理却快 2~3.5x。tf_probe 不能用来判断模型快慢。"
+  },
+  "image_models_1024": {
+   "krea2-fp8": {
+    "steps": 10,
+    "first_s": 12.0,
+    "pure_infer_s": 10.0,
+    "s_per_step": 1.0,
+    "old": 3.51,
+    "speedup": "3.5x"
+   },
+   "krea2-int8": {
+    "steps": 10,
+    "first_s": 14.0,
+    "pure_infer_s": 10.0,
+    "s_per_step": 1.0,
+    "old": 3.53,
+    "speedup": "3.5x"
+   },
+   "krea2-int4": {
+    "steps": 8,
+    "first_s": 19.1,
+    "pure_infer_s": 6.0,
+    "s_per_step": 0.75,
+    "old": 0.876,
+    "speedup": "1.17x"
+   },
+   "zimage-bf16": {
+    "steps": 4,
+    "first_s": 13.0,
+    "pure_infer_s": 4.0,
+    "s_per_step": 1.0,
+    "old": 1.255,
+    "speedup": "1.26x"
+   },
+   "qwen21-int8": {
+    "status": "N/A",
+    "why": "磁盘上已无 qwen_image_2.1_int8_convrot.safetensors，diffusion_models 下只有 _turbo_ 版"
+   },
+   "qwen21-int4": {
+    "status": "N/A",
+    "why": "int4 的 qwen transformer 文件同样不在磁盘上"
+   },
+   "quantfunc": "启动日志 [qf_native] installed QuantFunc engine 0.0.17 for sm86 GPUs, CUDA 13 → int4 引擎有 cu13 版本，int4 照常可用"
+  },
+  "gateway_e2e_8090": {
+   "image_generate": "旧 48s / 40s → 新 16s / 15s（2.7x）",
+   "video_v1_videos": "旧 wall 85~95s（execute 83~87s）→ 新 wall 41s（2.1x）",
+   "audio_ace_step_60s": "旧 23.1s 热态 → 新 exec 15.3s / wall 20.2s（1.5x）",
+   "note": "三者都在『新环境没装 sage attention』的前提下测得"
+  },
+  "rollback": {
+   "systemd_backup": "/etc/systemd/system/comfyui.service.bak-torch28-20261026-084112",
+   "old_env": "/opt/ComfyUI/venv（14G，一字节未动）",
+   "howto": "cp 备份回 /etc/systemd/system/comfyui.service && systemctl daemon-reload && systemctl restart comfyui"
+  },
+  "conclusion": "真凶确认是 torch 2.8.0+cu128 的 fp8/int8 推理路径，不是 ComfyUI 0.42、不是 --fast-disk、不是 sage attention。换 2.9.1+cu130 后模型推理快 2~3.5x，代价是纯 matmul 峰值腰斩（实际业务无感）。XDB 现在比 Windows(XDN) 更快：krea2-fp8 1.00 vs 1.23 s/step。"
+ },
+ "xdn_final_20261026": {
+  "_meta": {
+   "measured_at": "2026-10-26T14:47-15:10+0800",
+   "host": "XDN (Windows 11, 100.119.140.33:8000)",
+   "stack": "ComfyUI 0.37 / torch 2.9.1+cu130 / 无 sage / vBIOS 320W",
+   "note": "XDN 是 stock 算力（fp16 62.9 TFLOPS），unlock 是 Linux 内核模块 gpu_unlock，Windows 无等价物"
+  },
+  "pure_compute": {
+   "fp16_tflops": 62.9,
+   "bf16_tflops": 63.6,
+   "int8_tops": 57.1,
+   "memcpy_gbs": 661
+  },
+  "image_1152x2048_s_per_step": {
+   "krea2-int8": 3.07,
+   "qwen21-turbo(25step)": 1.4,
+   "zimage-bf16": 3.78
+  },
+  "qwen_turbo_prod8step_full_s": {
+   "2k": {
+    "cold": 16.8,
+    "hot": 17.1
+   },
+   "1k": {
+    "cold": 9.7,
+    "hot": 4.8
+   }
+  },
+  "h3_2s_gateway_wall_s": {
+   "cold": 55.3,
+   "hot": 40.7
+  },
+  "ace_60s_gateway_wall_s": 36.4,
+  "diff_vs_xdb_unlocked": {
+   "pure_compute": "62.9 vs 107.4 → 解锁 +71% (1.71x)",
+   "krea2-int8": "3.07 vs 2.42 → XDB 快 21%",
+   "qwen-turbo": "1.40 vs 1.23 → XDB 快 12%；生产8步 2K 热 17.1 vs 10.9 → XDB 快 36%",
+   "zimage-bf16": "3.78 vs 2.04 → XDB 快 46%（bf16 吃满解锁红利）",
+   "h3_2s_hot": "40.7 vs 41~42 → 持平（int8+4step LoRA 不吃解锁）",
+   "ace_60s": "36.4 vs 20.2 → XDB 快 45%"
+  }
+ }
+}

@@ -22,3 +22,34 @@ _*.txt
 reverse-compare-*.txt
 .workbuddy/
 PROJECT_CONTEXT.md
+# 凭据 / 本机私有配置（绝不入库）
+_set_env.ps1
+.newapi_admin_token
+.signsecret
+
+# face_compare 图像资产（48MB 实测产物）
+face_compare_*/
+bench_imgs/
+
+# 一次性调试产物 / 备份目录 / 插件参考副本
+_director_*.json
+_director_*.log
+_sage_*.json
+_qf_*.json
+_qf_*.log
+_diag_*.json
+_dance_*.json
+_ag_test.json
+_kb.json
+_oi.json
+_req_cat.json
+_res_cat.json
+_bak_templates_*/
+_plugin_ref/
+templates/_bak_*.json
+templates/_director_*.json
+templates/_archive/
+docs/backup-templates-*/
+*.moved-to-prompt-lib
+xdvstack.log
+templates/*.disabled

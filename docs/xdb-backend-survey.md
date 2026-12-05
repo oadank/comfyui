@@ -408,3 +408,117 @@ curl -s -X POST http://127.0.0.1:8090/restart_comfyui -d '{}' | jq .ok
 - `gen_image`（xdn_client.py:423）当前无任何路由调用，属半退役代码，但其模型路径反斜杠同属 §2.2 雷区。
 - 模板 `minimax_h3_video_vae` 存在 int8_convrot（模板）与 fp16（xdn_client）两个版本并存，见 §2.2。
 - git 仓库最后一次提交 `ebf5949`（隐私脱敏），工作区尚有未提交改动——已列入 0.3 基线步骤。
+
+---
+
+## 阶段 1 改动复核（2026-10-25，第二次勘察 · 只读）
+
+**复核对象**：双后端改造（config.py 动态 `COMFY_URL` + xdn_client.py 监视顺序 + server.py offline 快路径 + template_engine.py 路径分隔符归一化）。
+**复核方式**：只读。未改任何 `.py`、未重启服务、未动 nssm。git HEAD 仍为 `ebf5949`，工作区改动含历史未提交部分，以下按**当前代码行为**复核，行号为当前工作区行号。
+**总体判定**：设计方向正确（动态属性 + 探测缓存 + 优先上次后端 + 运行时分隔符归一化，比改 8 个模板文件的方案优雅）。**发现 1 个高危必改 bug（Q2）和 1 个需要确认的事实项（端口），其余 4 问均为低风险或无风险。**
+
+### Q1：PEP 562 `__getattr__` 副作用 —— 风险：无
+
+全项目 grep 结果：`hasattr(config`、`getattr(config`、`dir(config`、`vars(config`、`pickle`、`multiprocessing`、`from config import` **全部零命中**（覆盖 server.py / xdn_client.py / template_engine.py / power.py / config.py / check_tail_mode.py / gate_check.py / fix_handler*.py）。
+
+- `dir(config)` 的返回值会少 `COMFY_URL`（`__getattr__` 不影响 `dir()`，除非补 `__dir__`）——无人调用，无实际影响。
+- `from config import COMFY_URL` 会绑定快照导致动态失效——零调用点，安全。
+- 现存 23 处 `config.COMFY_URL`（server.py 16 + xdn_client.py 6 + template_engine.py 1）全部是属性访问形式（函数内），动态生效。
+- 错字属性仍会正确抛 `AttributeError`（config.py:139），不吞错。
+
+结论：**无行为变化，无需处理。**
+
+### Q2：模块级快照 `self.base` —— 风险：**高（必改）**
+
+**xdn_client.py:303** `self.base = config.COMFY_URL`，而 server.py:24 在**模块加载时**就实例化 `generator = ComfyUIGenerator(status)` → `self.base` 固化为**进程启动那一刻**探测到的后端，此后永不更新。`_post`/`_get`（xdn_client.py:360/367）全部走 `self.base`，覆盖 `get_queue`、`wait_output`、`gen_image`、`gen_video`、`gen_video_ref2v`。
+
+**坏法**（正是这次改造要支持的场景——双系统切换、8090 服务不重启）：
+- 切到 Debian 后：`/generate`、`/v1/images/*` 提交走 `config.COMFY_URL`（动态 → XDB，server.py:2165），但 `generator.wait_output`（server.py:2190/1818）轮询 `self.base`（→ 死掉的 XDN）→ history 里永远没有 pid → **每个同步生成任务挂满 30 分钟超时**。
+- `/queue` 的 `generator.get_queue()`（server.py:780）打向死 IP → 返回 `{running:-1, error:…}`，网页队列显示异常。
+- `auto_free_loop`（server.py:4270）每 30s 报一次错，日志噪音。
+- 精神分裂细节：`_ws_listen`（xdn_client.py:340）用的是动态 `config.COMFY_URL` → WS 进度条正常、HTTP 轮询全错，排查时会非常迷惑。
+
+**最小改法**（3 行，删 1 行改 2 行）：
+
+```diff
+--- xdn_client.py
+@@ ComfyUIGenerator.__init__
+-        self.base = config.COMFY_URL
+@@ _post
+-        req = urllib.request.Request(f'{self.base}{path}',
++        req = urllib.request.Request(f'{config.COMFY_URL}{path}',
+@@ _get
+-        with urllib.request.urlopen(f'{self.base}{path}', timeout=30) as r:
++        with urllib.request.urlopen(f'{config.COMFY_URL}{path}', timeout=30) as r:
+```
+
+（不想动 `_post`/`_get` 的话，等价方案是把 `base` 改成 `@property` 返回 `config.COMFY_URL`；但直接删快照更不容易被后人再抄。）
+
+### Q3：`_monitor_loop` 调换顺序 —— 风险：无（改进成立）
+
+新顺序（xdn_client.py:150-186）：`_check_comfyui()` → 锁内写 `comfyui`+`last_check` → 锁外 `ssh.connect()`（最坏 15s）→ nvidia-smi/硬件采集 → 锁内写 `ssh`+`gpu`。
+
+- **竞态**：读者 `get_state()` 本来就拿整 dict 快照，字段之间从来不同步；现在可能出现"新 comfyui + 旧 ssh"的中间态，与改造前等价，**无新增不一致**。
+- **异常路径**：`ssh.connect()` 内部捕获不抛；nvidia-smi、`_collect_hardware` 各自有 try。外层 `except` 设 `ssh='error'` 时不再连带丢掉 comfyui 状态（旧顺序里 SSH 卡死/异常会跳过 comfyui 更新）——正是本次要修的点，已修复。
+- **副作用**：Debian 运行时 SSH 连 Windows IP 每轮卡 15s（monitor 周期拉长到 ~25s），`ssh`/`gpu` 字段刷新变慢，但 `comfyui` 字段保持 10s 级刷新——符合预期，可接受。
+- `_check_comfyui` 内部（config.COMFY_URL 探测 ≤2s + requests.get ≤5s）与 monitor 10s 周期匹配，无堆积。
+
+结论：**无需处理。**
+
+### Q4：`xdn_is_offline` 锁外探测 —— 风险：低（无死锁）
+
+**死锁**：不存在。锁序分析——
+- 快路径（server.py:336）在 `_XDN_OFFLINE_LOCK.acquire` **之前**执行 `has_live_backend()`；
+- `current_comfy_url()` 的网络探测在 `_comfy_lock` **之外**（config.py:73-75），锁内（78-85）只写缓存，无 I/O；
+- 慢路径锁内只做 `ssh.exec` / 米家查询，不碰 `_comfy_lock`。
+三把锁无嵌套持有关系，无环，**无死锁可能**。
+
+**堆积**：`_XDN_OFFLINE` 的 30s 缓存门住了 `has_live_backend()` 的调用频率（成功路径 server.py:337-339 回写 TS）。后端全挂的最坏情况：每次未命中缓存的调用做 ~6s 探测（current_comfy_url 探 2 个候选 ×2s + `has_live_backend` 的二次实时探测 2s），并发请求各自探测、无互斥 → ThreadingHTTPServer（daemon 线程、无限 spawns）瞬时多挂几个线程，每 30s 一波，**不会卡死服务**，自愈。
+
+**一个记录在案的小瑕疵**（非 bug）：`has_live_backend()`（config.py:103）的 `and _probe_backend(current_comfy_url())` 绕过 10s 缓存做实时探测。当前唯一调用点被 30s 外层缓存门控，无影响；但**未来若有代码在请求热路径上直接调 `has_live_backend()`，每个请求会多 2s**。建议未来新调用点统一走 `current_comfy_url()` 判空。
+
+结论：**Phase 1 可接受，无需处理。**
+
+### Q5：`_normalize_path_sep` / `_PATH_INPUT_KEYS` —— 风险：低（当前模板够用，两个范围提醒）
+
+**误改分析（先说结论：不会误改）**。触发条件是 `k in _PATH_INPUT_KEYS and ('\\' in v or '/' in v)`（template_engine.py:378）。实测扫描 19 个模板，当前带分隔符的值只有两类：
+1. 10 处反斜杠模型名（`MINIMAX-H3\`×6、`z_image\`×2、`Krea2\`×2）——落在 `unet_name`/`lora_name`/`ckpt_name`，**全在集合内**，会被正确归一化；
+2. `filename_prefix`（`audio/YuE2`、`video/Svc_Vid` 系）和 VHS `format`（`video/h264-mp4`）——**都不在集合内，这是正确的**。这两个键**千万不要加进集合**：`format` 在 nt 方向会被转成 `video\h264-mp4` 导致 VHS 格式查找失败；`filename_prefix` 在 posix 方向会变成字面反斜杠文件名落盘到 output 根目录。
+
+**遗漏分析**（用户点名的三类）：
+- SamsLoader：`sams_path` 已含 ✓（注意部分版本键名是 `model_name`，未含）；
+- WanVideo：`ckpt_name`/`vae_name` 已含 ✓（WanVideoLoader 系的 `model_name` 未含）；
+- AnimateDiff：`model_name` **不在集合** ✗。
+- 当前 19 模板实际用到的其他未覆盖键：LoadImage `image`、VHS_LoadVideo `video`、LoadAudio `audio`、AudioEncoderLoader/QuantFuncH3Loader 的键（这两个是 UI 格式 widgets_values，本次未能可靠提取键名；QF 模板非默认路由模板）。**这些键的当前值全是裸文件名（无分隔符），守卫条件下不会触发——现在不会出问题。**
+- 漏键的失败模式是显性 400（"Value not in list"），不是静默坏图——设计取舍可接受。
+- 补 `model_name` 时注意一个理论冲突：个别节点的 `model_name` 是含 `/` 的 COMBO 枚举而非路径，会被误改；建议等真用到 AnimateDiff/WanVideo 模板时再按实际键名补。
+
+**两个范围提醒（不是本次改动的 bug，但别误判覆盖面）**：
+1. **音乐模板是 API 格式，不走 `ui_to_api`，不经过归一化**（server.py 的 API 格式分支直接提交）。当前音乐模板模型名全是裸名（无分隔符），无实际影响；将来若音乐模板引用子目录模型会漏。
+2. **xdn_client.py 手工组图的 payload 不经过归一化，反斜杠原样还在**（`z_image\` :434、`MINIMAX-H3\` :471/:526）→ `/v1/videos`、`/video`、`/api/v3` Ark 路线在 Debian 后端下**依然必坏**。这是 §5.2（阶段 2）的未完成项——本次阶段 1 只覆盖了模板路线的分隔符问题。
+
+结论：**当前实现安全且够用；`image`/`video`/`audio`/`model_name` 等键留作阶段 2 按需补。**
+
+### Q6：`current_comfy_url` 并发覆盖 —— 风险：低
+
+- **稳态**（单后端活着）：N 线程缓存过期时并发探测，结果必然相同（探测顺序还把上次成功的排第一），只是重复探测的浪费，最后写入者与先行者一致——无翻转。
+- **切换窗口**（XDN 掉电、XDB 起来的几十秒）：确实可能出现线程 A 选 XDN（回光返照）、线程 B 选 XDB，`_comfy_cache` 最后写者胜，短暂来回翻转（≤10s TTL 自愈）。Phase 1 只读路由（/history /view /queue /status）在窗口内可能打到不同后端，返回空或错误，**自愈、无数据损坏**。
+- 真正怕"一次请求内前后端漂移"的是生成链路（提交与轮询间后端切换）——但该风险当前被 Q2 的 `self.base` 快照问题完全掩盖（Q2 修复后，稳态下同后端，漂移仅存在于系统切换窗口，概率极低）。阶段 2 顺手加固即可：生成 handler 开头 `base = config.COMFY_URL` 存局部变量贯穿整个流程使用。
+- `current_comfy_url` 全挂时返回"上次或首选"非空值（config.py:80）是有意设计，`has_live_backend` 的二次探测兜住了语义，正确。
+
+结论：**Phase 1 无需处理；阶段 2 生成链路建议做请求内 URL 钉扎。**
+
+### 复核中撞见的范围外发现
+
+| # | 发现 | 等级 | 说明 |
+|---|---|---|---|
+| X1 | **XDB 端口疑问**：config.py:33 写死 `http://100.121.146.75:8000`，但本报告前期背景中 XDB ComfyUI 为 **:8188** | **待确认（若错则高）** | 若 XDB 实际监听 8188，则 Debian 运行时两个候选探测全失败，`current_comfy_url` 永远回退 XDN → Debian 上整套服务不可用。**请确认 XDB 的 ComfyUI 是否已改为 8000 端口监听**（双系统同端口是合理设计，但必须是事实） |
+| X2 | SSH/SFTP 通道仍是单后端：`XDN_HOST` 固定指向 Windows IP（100.119.140.33）。Debian 运行时 `upload_to_xdn`、`get_resources`、`restart_comfyui`、`/list_images`、`/list_loras`、`_prepare_image` 兜底全部打向死 IP | 已知限制（阶段 3 范围） | 不是本次改动引入的 bug，但**阶段 2 一开测图生图/首尾帧（`upload_to_xdn`）就会撞上**——验证阶段 2 时先用纯文生图/文生视频（不传图） |
+| X3 | nssm 仍注入旧 `COMFY_URL=http://100.119.140.33:8000`，config.py 已不读它（改读 `COMFY_BACKENDS`） | 无 | 无害残留；config.py:30 注释已说明 nssm 环境变量改动不生效的坑，绕法正确 |
+
+### 必改项清单（只列真正会出问题的）
+
+1. **【高】xdn_client.py:303 `self.base` 快照** —— 双系统切换后（不重启 8090）所有生成类接口 30 分钟超时、/queue 报错、自动清显存循环刷错。3 行最小改法见 Q2。
+2. **【待确认】config.py:33 XDB 端口 :8000** —— 与前期背景（:8188）不一致；若 XDB 实际监听 8188，本次改造在 Debian 上整体失效。确认后要么改这一行，要么在 XDB 上把 ComfyUI 监听改成 8000。
+
+其余（Q1 无 / Q3 无 / Q4 低 / Q5 低 / Q6 低 / X2 阶段 3 已知）均不构成必改项。

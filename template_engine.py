@@ -213,6 +213,70 @@ def _inject_duration(ui_data, seconds):
             return
 
 
+_RS_ASPECTS = [
+    ("1:1 (Square)", 1.0),
+    ("2:3 (Portrait Photo)", 2 / 3),
+    ("3:2 (Photo)", 3 / 2),
+    ("3:4 (Portrait Standard)", 3 / 4),
+    ("4:3 (Standard)", 4 / 3),
+    ("9:16 (Portrait Widescreen)", 9 / 16),
+    ("16:9 (Widescreen)", 16 / 9),
+    ("21:9 (Ultrawide)", 21 / 9),
+]
+
+
+def _inject_resolution(ui_data, width, height):
+    """[2026-11-06 老大令] 让 width/height 真的生效（原来只改 aspect_ratio，
+    总像素永远锁在 ResolutionSelector 的 0.5MP → 960×544，再被 ImageScaleBy 2× 硬拉到
+    1920×1088，出来的 1920 是假的）。
+
+    做法：
+      1) ResolutionSelector：aspect 取最接近请求比例的预设，megapixels = 请求总像素，
+         multiple 收到 8（减小对齐误差）；
+      2) ImageScaleBy：把倍数改成「目标宽 ÷ 实际生成宽」，不再无脑 2×。
+    模板里没有这两个节点的（编辑/反推类）自动跳过。"""
+    try:
+        w, h = float(width), float(height)
+    except (TypeError, ValueError):
+        return
+    if w <= 0 or h <= 0:
+        return
+    nodes = ui_data.get('nodes') or []
+    rs = [n for n in nodes if n.get('type') == 'ResolutionSelector']
+    if not rs:
+        return
+    want = w / h
+    best = min(_RS_ASPECTS, key=lambda x: abs(x[1] - want))
+    label, ar = best[0], best[1]
+    mp = max(0.1, min(16.0, round(w * h / 1e6, 1)))
+    for n in rs:
+        n['widgets_values'] = [label, mp, 8]
+    # ResolutionSelector 的实际算法：按总像素与比例开方，再对 multiple 向下对齐
+    gw = (mp * 1e6 * ar) ** 0.5
+    gh = gw / ar
+    gw = max(64.0, gw // 8 * 8)
+    gh = max(64.0, gh // 8 * 8)
+    scale = round(w / gw, 4) if gw else 1.0
+    touched = 0
+    for n in nodes:
+        if n.get('type') != 'ImageScaleBy':
+            continue
+        wv = list(n.get('widgets_values') or [])
+        if len(wv) < 2:
+            continue
+        try:
+            cur = float(wv[1])
+        except (TypeError, ValueError):
+            continue
+        if cur <= 1.001:          # 本来就不放大的不动
+            continue
+        wv[1] = scale
+        n['widgets_values'] = wv
+        touched += 1
+    print('[resolution] 请求 %dx%d -> %s %.1fMP，生成约 %dx%d，放大 x%.3f（%d 个节点）'
+          % (w, h, label, mp, gw, gh, scale, touched), flush=True)
+
+
 def _inject_video_prompt(ui_data, prompt):
     """[2026-08-20] 视频模板提示词注入：MiniMaxH3 的 prompt 输入来自 CR Text（Comfyroll）
     等文本节点，原 _apply_params 只处理 CLIPTextEncode（图片用），CR Text 的 text widget
@@ -415,6 +479,42 @@ def _normalize_path_sep(api):
     walk(api)
 
 
+# [2026-10-28] Z-Image 三旋钮：请求参数名 → LoRA 文件名特征串
+# 语义与最佳值见 skills/comfyui-ops/references/zimage.md
+# [2026-11-01] 加 lora_combat：H3 通用表演增强（文戏/武戏都吃），0=关、0.4=开
+LORA_KNOBS = (
+    ('lora_fqwz', 'Cc-FQWZ'),   # 细节量 / 真实质感，甜点 0.65
+    ('lora_nipp', '_nipp'),     # 五官立体 / 媚感，甜点 0.5
+    ('lora_baipi', '白皮'),      # 漂白，默认 0，上限 0.3
+    ('lora_combat', 'H3_Combat_V2'),  # H3 Combat Base V2：镜内动作量/受击累积，甜点 0.4
+)
+
+
+def _inject_loras(ui_data, knob_params):
+    """按文件名特征串匹配 LoraLoaderModelOnly/LoraLoader，覆盖强度。
+    未命中的旋钮保持模板原值；返回实际生效的 [(node_id, 特征串, 强度)]。"""
+    hit = []
+    for node in (ui_data.get('nodes') or []):
+        ntype = node.get('type')
+        if ntype not in ('LoraLoaderModelOnly', 'LoraLoader'):
+            continue
+        wv = node.get('widgets_values')
+        if not isinstance(wv, list) or not wv or not isinstance(wv[0], str):
+            continue
+        name = wv[0].replace('\\', '/')
+        for key, pat in LORA_KNOBS:
+            if key not in knob_params or pat not in name:
+                continue
+            val = knob_params[key]
+            if ntype == 'LoraLoader' and len(wv) > 2:
+                wv[2] = val       # LoraLoader: [name, strength_model, strength_clip]
+            elif len(wv) > 1:
+                wv[1] = val
+            hit.append((node.get('id'), pat, val))
+            break
+    return hit
+
+
 def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
     """ComfyUI UI 格式 → API 格式。
     params: 可选注入参数 {prompt, width, height, seed, steps, image(远程文件名), prompt2}
@@ -460,6 +560,16 @@ def ui_to_api(ui_data, params=None, object_info=None, save_prefix='tpl/out'):
         _derived = _ratio_from_wh(params['width'], params['height'])
         if _derived:
             _inject_ratio(ui_data, _derived)
+    # [2026-11-06] 显式宽高优先级最高：同时定 ResolutionSelector 的总像素 + 放大倍数，
+    # 否则分辨率永远被锁在模板的 0.5MP，1920 是 2× 放大出来的假高清。
+    if params and params.get('width') and params.get('height'):
+        _inject_resolution(ui_data, params['width'], params['height'])
+    # [2026-10-28] Z-Image 三旋钮强度覆盖（lora_fqwz / lora_nipp / lora_baipi）
+    if params and any(k in params for k, _ in LORA_KNOBS):
+        _hit = _inject_loras(ui_data, {k: float(params[k]) for k, _ in LORA_KNOBS
+                                      if params.get(k) is not None})
+        if _hit:
+            print('[lora-knob] 覆盖 %s' % (_hit,), flush=True)
 
     api = {}
     meta = {'class_type': {}, 'output': None, 'has_caption': False, 'img2img': False}
@@ -656,18 +766,13 @@ _SAVE_NAME_MAP = {
     'QW_image2.1-图像编辑': ('qw', 'edit'),
     'Z-IMAGE文生图': ('zimage', 't2i'),
     'Z-IMAGE-反推文生图': ('zimage', 'regen'),
-    'Ztest-ZI-baseline': ('zimage', 'test'),
-    'Ztest-ZI-CcFQWZ': ('zimage', 'test'),
-    'Ztest-ZI-Cc-baipi0.6+fqwz0.65': ('zimage', 'test'),
+    # [2026-10-28 老大令] 三个 Ztest 测试模板已归档，改绑正式名（白皮2.8D@0.6 + 风情万种@0.65）
+    'Z-IMAGE-Cc\u53ccLoRA': ('zimage', 'cc'),
     # 视频
-    'minimax_h3（文生视频）': ('h3', 't2v'),
-    'minimax_h3（首帧文生视频）': ('h3', 'i2v'),
-    'minimax_h3（尾帧文生视频）': ('h3', 'l2v'),
-    'minimax_h3（首尾帧文生视频）': ('h3', 'fl2v'),
-    'minimax_h3（参考复刻文生视频）': ('h3', 'ref2v'),
-    'QF-H3-4step（带音频）': ('qfh3', 'fl2v'),
-    'QF-H3-8step（带音频）': ('qfh3', 'fl2v'),
-    'TE-H3-8step（带音频）': ('teh3', 'fl2v'),
+    # [2026-11-01 老大定] 只留 3 份：文生 / 首尾帧 / 参考锁人物，全部武术四件套常开、后处理常开
+    'minimax_h3-文生视频': ('h3', 't2v'),
+    'minimax_h3-首尾帧生视频': ('h3', 'fl2v'),
+    'minimax_h3-参考生视频': ('h3', 'ref2v'),
     # 音频
     'YuE2-music': ('yue2', 'music'),
     'YuE2-cover': ('yue2', 'cover'),
@@ -683,7 +788,7 @@ def now_tag():
 
 # 任务 -> ComfyUI output 下的子目录（img / video / audio 各归一类，便于后端翻看）
 _SUBDIR_BY_TASK = {
-    't2i': 'img', 'regen': 'img', 'edit': 'img', 'sheet': 'img', 'test': 'img',
+    't2i': 'img', 'regen': 'img', 'edit': 'img', 'sheet': 'img', 'test': 'img', 'cc': 'img',
     't2v': 'video', 'i2v': 'video', 'l2v': 'video', 'fl2v': 'video', 'ref2v': 'video',
     'music': 'audio', 'cover': 'audio', 'speech': 'audio',
 }
@@ -889,6 +994,42 @@ def _apply_params(api, by_id, params, oi, links=None):
         for idx, nid in enumerate(loadimg_nodes):
             if idx < len(images) and images[idx]:
                 api[nid]['inputs']['image'] = images[idx]
+        # [2026-11-01] 图比 LoadImage 节点多时的动态补口：追加 LoadImage 节点，挂到参考图
+        # autogrow 槽位 `images.image_N`（TextEncodeQwenImage21 那套），顺序严格保持。
+        # 🔴 不要改写成单个 `images` 列表输入：这台引擎序列化出来的就是点号槽位名，实测可跑通。
+        _extra = [x for x in images[len(loadimg_nodes):] if x]
+        if _extra:
+            _host = None
+            for _nid, _nd in api.items():
+                _inp = _nd.get('inputs') or {}
+                if any(k.startswith('images.image_') for k in _inp):
+                    _host = _inp
+                    break
+            if _host is None:
+                print('[warn] images 多于 LoadImage 槽且模板无 images.image_N 槽，多余 %d 张被丢弃'
+                      % len(_extra), flush=True)
+            else:
+                _used = set()
+                for _k in _host:
+                    if _k.startswith('images.image_'):
+                        try:
+                            _used.add(int(_k.rsplit('_', 1)[1]))
+                        except ValueError:
+                            pass
+                _next = 1
+                for _fn in _extra:
+                    while _next in _used:
+                        _next += 1
+                    if _next > 12:
+                        print('[warn] 参考图槽位超过 12，%s 被丢弃' % _fn, flush=True)
+                        break
+                    _newid = str(9000 + _next)
+                    while _newid in api:
+                        _newid = str(int(_newid) + 1)
+                    api[_newid] = {'class_type': 'LoadImage', 'inputs': {'image': _fn}}
+                    _host['images.image_%d' % _next] = [_newid, 0]
+                    _used.add(_next)
+                    _next += 1
     elif image and loadimg_nodes:
         for nid in loadimg_nodes:
             api[nid]['inputs']['image'] = image

@@ -81,19 +81,38 @@ async def _get_mijia_context():
         now = time.time()
         if now - _LAST_CONNECT_FAIL < _CONNECT_COOLDOWN:
             raise RuntimeError('米家建连失败冷却中（%.0fs 后重试）' % (_CONNECT_COOLDOWN - (now - _LAST_CONNECT_FAIL)))
+        # [2026-11-23] 凭据文件被多进程共用（8090 + 6 个 miot-mcp mcp_server），
+        # 任一进程刷新 token 落盘的瞬间，别的进程 open('r') 会撞 Windows 共享冲突，
+        # 报 [Errno 13] Permission denied。这是瞬时锁，短退避重试即可穿过，不该当致命错。
         from adapter.mijia_adapter import MijiaAdapter
-        a = MijiaAdapter()
-        try:
-            devs = await asyncio.wait_for(
-                asyncio.to_thread(_mijia_connect_sync, a),
-                timeout=_CONNECT_TIMEOUT)
-        except Exception as e:
-            _LAST_CONNECT_FAIL = time.time()
+        a = None
+        devs = None
+        conn_err = None
+        for _attempt in range(4):
+            a = MijiaAdapter()
             try:
-                await a.disconnect()
-            except Exception:
-                pass
-            raise RuntimeError(f'米家建连超时/失败: {e}') from e
+                devs = await asyncio.wait_for(
+                    asyncio.to_thread(_mijia_connect_sync, a),
+                    timeout=_CONNECT_TIMEOUT)
+                conn_err = None
+                break
+            except Exception as e:
+                conn_err = e
+                try:
+                    await a.disconnect()
+                except Exception:
+                    pass
+                msg = str(e)
+                transient = ('Permission denied' in msg or 'Errno 13' in msg
+                             or 'being used by another process' in msg)
+                if transient and _attempt < 3:
+                    await asyncio.sleep(0.5 * (_attempt + 1))
+                    continue
+                _LAST_CONNECT_FAIL = time.time()
+                raise RuntimeError(f'米家建连超时/失败: {e}') from e
+        if conn_err is not None:
+            _LAST_CONNECT_FAIL = time.time()
+            raise RuntimeError(f'米家建连超时/失败: {conn_err}') from conn_err
         by_did = {getattr(d, 'did', ''): d for d in devs}
         _ADAPTER_CACHE = (a, by_did)
         return _ADAPTER_CACHE
