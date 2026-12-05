@@ -53,3 +53,7 @@ docs/backup-templates-*/
 *.moved-to-prompt-lib
 xdvstack.log
 templates/*.disabled
+
+# 临时 run payload
+_run*_payload.json
+
